@@ -1,6 +1,8 @@
 import OpenAI from "openai";
+import type { ChatResult } from "../types.js";
 import type { ToolRegistry } from "../registry/toolRegistry.js";
 import { executeToolCall } from "../executor/httpExecutor.js";
+import { getRenderInstructions } from "../renderer/renderAgent.js";
 
 const MAX_TOOL_ROUNDS = 10;
 
@@ -35,8 +37,10 @@ export class Agent {
     });
   }
 
-  async chat(userMessage: string): Promise<string> {
+  async chat(userMessage: string): Promise<ChatResult> {
     this.history.push({ role: "user", content: userMessage });
+
+    const collectedResults: { operationId: string; data: unknown }[] = [];
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       const response = await this.openai.chat.completions.create({
@@ -60,6 +64,13 @@ export class Agent {
               tc.function.arguments
             );
 
+            if (!result.error && result.data !== null) {
+              collectedResults.push({
+                operationId: tc.function.name,
+                data: result.data,
+              });
+            }
+
             const content = result.error
               ? JSON.stringify({ error: result.error })
               : JSON.stringify({ status: result.status, data: result.data });
@@ -80,10 +91,20 @@ export class Agent {
       }
 
       const text = message.content ?? "";
-      return text;
+
+      const composed = await getRenderInstructions(
+        this.openai,
+        userMessage,
+        collectedResults
+      );
+
+      return { text, composed };
     }
 
-    return "I reached the maximum number of steps without a final answer. Please try a simpler query.";
+    return {
+      text: "I reached the maximum number of steps without a final answer. Please try a simpler query.",
+      composed: null,
+    };
   }
 
   resetHistory(): void {
