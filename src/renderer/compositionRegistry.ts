@@ -20,14 +20,14 @@ export const COMPOSITION_REGISTRY: CompositionDef[] = [
   {
     name: "list-with-stats",
     description:
-      "Use when the API returned a collection of items. Shows a summary stats row above a full data table.",
+      "Use when the user wants BOTH a chart/graph/stats AND a table/list together. Shows a bar chart of aggregate counts above a full data table. Pick this whenever the request mentions charts/stats AND a list/table in the same breath.",
     layout: "stack",
     slots: [
       {
         name: "summary",
-        accepts: ["StatsList"],
+        accepts: ["StatsChart"],
         required: false,
-        description: "A StatsList showing aggregate counts (total, completed, pending, etc.).",
+        description: "A StatsChart bar chart showing aggregate counts (total, completed, pending, etc.) as bars.",
       },
       {
         name: "list",
@@ -48,20 +48,6 @@ export const COMPOSITION_REGISTRY: CompositionDef[] = [
         accepts: ["DetailCard"],
         required: true,
         description: "A DetailCard with the item's fields.",
-      },
-    ],
-  },
-  {
-    name: "mutation-feedback",
-    description:
-      "Use after a write operation (POST, PUT, DELETE). Shows a success or error confirmation.",
-    layout: "stack",
-    slots: [
-      {
-        name: "feedback",
-        accepts: ["ConfirmationBanner"],
-        required: true,
-        description: "A ConfirmationBanner indicating what was done or what went wrong.",
       },
     ],
   },
@@ -98,20 +84,50 @@ export const COMPOSITION_REGISTRY: CompositionDef[] = [
   {
     name: "split-view",
     description:
-      "Use for a list with a stats sidebar on the left and a data table on the right, side by side.",
+      "Use for a list with a stats chart on the left sidebar and a data table on the right, side by side.",
     layout: "sidebar-main",
     slots: [
       {
         name: "sidebar",
-        accepts: ["StatsList"],
+        accepts: ["StatsChart"],
         required: true,
-        description: "A StatsList with aggregate counts shown in the left sidebar.",
+        description: "A StatsChart bar chart with aggregate counts shown in the left sidebar.",
       },
       {
         name: "main",
         accepts: ["DataTable", "EmptyState"],
         required: true,
         description: "A DataTable filling the main area on the right.",
+      },
+    ],
+  },
+  {
+    name: "kanban-board",
+    description:
+      "Use when items have a status or stage (e.g. pending/completed, to-do/in-progress/done). Groups items into swimlane columns by status.",
+    layout: "stack",
+    slots: [
+      {
+        name: "board",
+        accepts: ["KanbanBoard"],
+        required: true,
+        description:
+          "A KanbanBoard grouping items into columns by their status field. Create one column per distinct status value.",
+      },
+    ],
+  },
+  {
+    name: "stats-chart",
+    description:
+      "Use ONLY when the user wants a chart or graph with NO table alongside it. If the user mentions both a chart and a table/list, use list-with-stats instead. Shows a single large bar or pie chart.",
+    layout: "stack",
+    slots: [
+      {
+        name: "chart",
+        accepts: ["StatsChart"],
+        required: true,
+        description:
+          "A StatsChart showing aggregate counts as a bar chart (e.g. todos by status, items by category).",
       },
     ],
   },
@@ -141,10 +157,10 @@ export function pickCompositionTool(): OpenAI.ChatCompletionTool {
     function: {
       name: "pickComposition",
       description:
-        "Declare which UI composition to use for rendering the API data. Call this first, then fill the slots.",
+        "Declare which UI composition to use for rendering the API data, and whether the user explicitly requested a specific view or layout.",
       parameters: {
         type: "object",
-        required: ["name"],
+        required: ["name", "isViewChange"],
         properties: {
           name: {
             type: "string",
@@ -153,52 +169,40 @@ export function pickCompositionTool(): OpenAI.ChatCompletionTool {
               (c) => `"${c.name}": ${c.description}`
             ).join(" | "),
           },
+          isViewChange: {
+            type: "boolean",
+            description:
+              "true if the user explicitly asked for a specific layout or display format (e.g. 'show as chart', 'as a kanban board', 'display as cards', 'on the left'). false if you are choosing the best composition based on data shape alone with no user layout preference expressed.",
+          },
         },
       },
     },
   };
 }
 
-// ── Keyword → composition hint ────────────────────────────────────────────────
+// ── Composition hint helpers ──────────────────────────────────────────────────
 
-const HINT_PATTERNS: Array<{ patterns: RegExp[]; composition: string }> = [
-  {
-    patterns: [/\bcards?\b/i, /\bcard.?grid\b/i, /\bgrid.?view\b/i, /\bas cards\b/i],
-    composition: "cards-grid",
-  },
-  {
-    patterns: [/\btable.?only\b/i, /\bdata.?only\b/i, /\bplain table\b/i, /\bjust (?:the )?table\b/i],
-    composition: "data-only",
-  },
-  {
-    patterns: [/\bsplit.?view\b/i, /\bsidebar\b/i, /\bside.?by.?side\b/i],
-    composition: "split-view",
-  },
-  {
-    patterns: [
-      /\bwith stats\b/i, /\bstats.?first\b/i, /\bshow stats\b/i,
-      /\bstats (?:on )?top\b/i, /\bstats (?:at the )?top\b/i,
-      /\bstats above\b/i, /\b(?:list|todos?|items?) (?:at the |on the )?bottom\b/i,
-      /\b(?:list|todos?|items?) below\b/i,
-    ],
-    composition: "list-with-stats",
-  },
-  {
-    patterns: [/\braw\b/i, /\bjson\b/i, /\braw data\b/i],
-    composition: "fallback",
-  },
-];
-
-export function extractCompositionHint(message: string): string | null {
-  // Exact name match first
+/**
+ * Fast-path: if the user typed an exact composition name, skip the LLM picker.
+ * Returns the name if found, null otherwise.
+ */
+export function extractExactCompositionName(message: string): string | null {
+  const lower = message.toLowerCase();
   for (const comp of COMPOSITION_REGISTRY) {
-    if (message.toLowerCase().includes(comp.name)) return comp.name;
-  }
-  // Keyword match
-  for (const { patterns, composition } of HINT_PATTERNS) {
-    if (patterns.some((p) => p.test(message))) return composition;
+    if (lower.includes(comp.name)) return comp.name;
   }
   return null;
+}
+
+/**
+ * Binary gate: does this message look like a view/layout change request?
+ * Used to decide whether to run LLM composition selection on turns with no new API data.
+ * Intentionally broad — false positives just cause an extra LLM call, false negatives lose the change.
+ */
+export function looksLikeViewChangeRequest(message: string): boolean {
+  const hasActionVerb = /\b(show|display|render|view|format|as|switch|change)\b/i.test(message);
+  const hasLayoutWord = /\b(chart|graph|table|kanban|board|cards?|list|split|sidebar|stats?|visual|pie|bar)\b/i.test(message);
+  return hasActionVerb && hasLayoutWord;
 }
 
 // ── Compatible compositions heuristic ─────────────────────────────────────────
@@ -211,9 +215,9 @@ export function getCompatibleCompositions(
 
   const { data, method } = toolResults[0];
 
-  // Mutations
+  // Mutations don't have a render composition — a toast is shown instead
   if (["POST", "PUT", "DELETE", "PATCH"].includes(method)) {
-    return reorderWithDefault(["mutation-feedback", "fallback"], defaultCompositionName);
+    return [];
   }
 
   // Empty array
@@ -223,11 +227,16 @@ export function getCompatibleCompositions(
 
   // Non-empty array
   if (Array.isArray(data) && data.length > 0) {
-    const fieldCount = Object.keys((data[0] as object) ?? {}).length;
+    const firstItem = (data[0] as object) ?? {};
+    const fieldCount = Object.keys(firstItem).length;
+    const keys = Object.keys(firstItem).map((k) => k.toLowerCase());
+    const hasStatusField = keys.some((k) => ["status", "completed", "state", "stage", "phase"].includes(k));
+
     const compatible: string[] = ["list-with-stats", "data-only"];
     if (data.length <= 30 && fieldCount >= 2) compatible.push("cards-grid");
     if (fieldCount >= 2) compatible.push("split-view");
-    compatible.push("fallback");
+    if (hasStatusField) compatible.push("kanban-board");
+    compatible.push("stats-chart", "fallback");
     return reorderWithDefault(compatible, defaultCompositionName);
   }
 

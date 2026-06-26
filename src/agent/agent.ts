@@ -1,14 +1,21 @@
+import crypto from "node:crypto";
 import OpenAI from "openai";
 import type { ChatResult, ComposedRender, ToolResult } from "../types.js";
 import type { ToolRegistry } from "../registry/toolRegistry.js";
 import { executeToolCall } from "../executor/httpExecutor.js";
 import { getRenderInstructions } from "../renderer/renderAgent.js";
 import {
-  extractCompositionHint,
+  extractExactCompositionName,
+  looksLikeViewChangeRequest,
   getCompatibleCompositions,
 } from "../renderer/compositionRegistry.js";
 
 const MAX_TOOL_ROUNDS = 10;
+const MUTATION_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const RESPONSE_KEY_SKIP = new Set([
+  "id", "message", "error", "status", "success", "ok",
+  "createdAt", "updatedAt", "created_at", "updated_at",
+]);
 
 function buildSystemPrompt(registry: ToolRegistry): string {
   return `You are a helpful assistant that interacts with an API on behalf of the user.
@@ -34,12 +41,43 @@ Available API tools:
 ${registry.summary()}`;
 }
 
+/** Extract the first non-path-param segment as a resource name. */
+function extractResource(path: string): string {
+  return path.split("/").find((s) => s && !s.startsWith("{")) ?? "unknown";
+}
+
+/** Second-pass: inspect mutation response body for additional affected resources. */
+function extractResourcesFromResponse(data: unknown, primary: string): string[] {
+  const extras: string[] = [];
+  if (data && typeof data === "object" && !Array.isArray(data)) {
+    for (const key of Object.keys(data as object)) {
+      if (
+        !RESPONSE_KEY_SKIP.has(key) &&
+        typeof (data as Record<string, unknown>)[key] === "object"
+      ) {
+        extras.push(key);
+      }
+    }
+  }
+  return [primary, ...extras];
+}
+
+interface StoredGetRequest {
+  operationId: string;
+  args: string;
+}
+
+interface CompositionMeta {
+  requests: StoredGetRequest[];
+  compositionName: string;
+  userIntent: string;
+}
+
 export class Agent {
   private openai: OpenAI;
   private registry: ToolRegistry;
   private history: OpenAI.ChatCompletionMessageParam[] = [];
-  private lastToolResults: ToolResult[] = [];
-  private lastUserIntent = "";
+  private compositionStore = new Map<string, CompositionMeta>();
 
   constructor(apiKey: string, registry: ToolRegistry) {
     this.openai = new OpenAI({ apiKey });
@@ -52,9 +90,9 @@ export class Agent {
 
   async chat(userMessage: string): Promise<ChatResult> {
     this.history.push({ role: "user", content: userMessage });
-    this.lastUserIntent = userMessage;
 
     const collectedResults: ToolResult[] = [];
+    const turnGetRequests: StoredGetRequest[] = [];
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       const response = await this.openai.chat.completions.create({
@@ -80,11 +118,23 @@ export class Agent {
 
             if (!result.error && result.data !== null) {
               const entry = this.registry.lookup(tc.function.name);
+              const method = entry?.endpoint.method ?? "GET";
+              const path = entry?.endpoint.path ?? "";
+              const resource = extractResource(path);
+
               collectedResults.push({
                 operationId: tc.function.name,
                 data: result.data,
-                method: entry?.endpoint.method ?? "GET",
+                method,
+                resource,
               });
+
+              if (method === "GET") {
+                turnGetRequests.push({
+                  operationId: tc.function.name,
+                  args: tc.function.arguments,
+                });
+              }
             }
 
             const content = result.error
@@ -108,68 +158,176 @@ export class Agent {
 
       const text = message.content ?? "";
 
-      // Check if user hinted at a specific composition
-      const forceComposition = extractCompositionHint(userMessage) ?? undefined;
+      // Compute mutated resources from this turn's mutation calls (two-pass)
+      const mutationResults = collectedResults.filter((r) =>
+        MUTATION_METHODS.has(r.method)
+      );
+      const mutatedResources = [
+        ...new Set(
+          mutationResults.flatMap((r) =>
+            extractResourcesFromResponse(r.data, r.resource)
+          )
+        ),
+      ];
 
-      // Persist fresh results so composition hints on later turns can reuse them.
-      if (collectedResults.length > 0) {
-        this.lastToolResults = collectedResults;
-      }
+      // Only GET results are renderable; skip render agent for mutation-only turns
+      const getResults = collectedResults.filter((r) => r.method === "GET");
 
-      // Only run the render agent when:
-      //   (a) this turn made actual API calls, OR
-      //   (b) the user typed a composition hint and we have stored data to re-render
-      // Never run it for pure conversational turns (no data, no hint) — that
-      // would invent renders from stale data and wrong intent.
-      const hasNewData = collectedResults.length > 0;
-      const hasHintWithData = forceComposition !== undefined && this.lastToolResults.length > 0;
-      const resultsForRender = hasNewData ? collectedResults : this.lastToolResults;
+      // Fast-path: user typed an exact composition name
+      const exactComposition = extractExactCompositionName(userMessage) ?? undefined;
 
-      let composed = null;
-      if (hasNewData || hasHintWithData) {
+      // Find the most recent composition with GET data for view-change-only turns
+      const lastCompositionId = [...this.compositionStore.keys()].at(-1);
+      const lastMeta = lastCompositionId
+        ? this.compositionStore.get(lastCompositionId)
+        : undefined;
+
+      const hasNewGetData = getResults.length > 0;
+      const isViewChangeRequest = looksLikeViewChangeRequest(userMessage);
+      const hasPriorData = lastMeta !== undefined;
+
+      // Run the render agent when there is new GET data, OR when the message looks like
+      // a view change and we have prior data to re-render.
+      const shouldRender = hasNewGetData || (isViewChangeRequest && hasPriorData);
+
+      let composed: ComposedRender | null = null;
+      let isViewChange = false;
+      let compositionId: string | undefined;
+
+      if (shouldRender) {
+        compositionId = crypto.randomUUID();
+        const resultsForRender = hasNewGetData ? getResults : await this.replayGetRequests(lastMeta!);
+
         try {
-          composed = await getRenderInstructions(
+          const result = await getRenderInstructions(
             this.openai,
             userMessage,
             resultsForRender,
-            forceComposition
+            compositionId,
+            exactComposition
           );
+          composed = result.composed;
+          isViewChange = result.isViewChange;
         } catch (err) {
           console.error("[RenderAgent] Failed to get render instructions:", err);
         }
+
+        if (composed && compositionId) {
+          const getRequestsToStore = hasNewGetData ? turnGetRequests : lastMeta!.requests;
+          this.compositionStore.set(compositionId, {
+            requests: getRequestsToStore,
+            compositionName: composed.compositionName,
+            userIntent: userMessage,
+          });
+        }
       }
 
+      const resultsForCompatibility = hasNewGetData
+        ? getResults
+        : isViewChangeRequest && hasPriorData
+        ? await this.replayGetRequests(lastMeta!)
+        : [];
+
       const availableCompositions =
-        hasNewData || hasHintWithData
+        resultsForCompatibility.length > 0
           ? getCompatibleCompositions(
-              resultsForRender,
+              resultsForCompatibility,
               composed?.compositionName ?? "fallback"
             )
           : [];
 
-      return { text, composed, availableCompositions };
+      // isRerender: replace the last panel entry when the user is changing the view
+      // (either LLM detected layout intent, or exact name was provided)
+      const isRerender = isViewChange || exactComposition !== undefined;
+      return { text, composed, availableCompositions, mutatedResources, isRerender };
     }
 
     return {
       text: "I reached the maximum number of steps without a final answer. Please try a simpler query.",
       composed: null,
       availableCompositions: [],
+      mutatedResources: [],
+      isRerender: false,
     };
   }
 
+  /** Cycle to a different composition name using the most recent turn's GET data. */
   async rerender(compositionName: string): Promise<ComposedRender | null> {
-    if (this.lastToolResults.length === 0) return null;
-    return getRenderInstructions(
+    const lastId = [...this.compositionStore.keys()].at(-1);
+    if (!lastId) return null;
+    const meta = this.compositionStore.get(lastId)!;
+    const freshResults = await this.replayGetRequests(meta);
+    if (freshResults.length === 0) return null;
+    const newCompositionId = crypto.randomUUID();
+    const { composed } = await getRenderInstructions(
       this.openai,
-      this.lastUserIntent,
-      this.lastToolResults,
+      meta.userIntent,
+      freshResults,
+      newCompositionId,
       compositionName
     );
+    if (composed) {
+      this.compositionStore.set(newCompositionId, {
+        requests: meta.requests,
+        compositionName,
+        userIntent: meta.userIntent,
+      });
+    }
+    return composed;
+  }
+
+  async refresh(compositionId: string): Promise<ComposedRender | null> {
+    const meta = this.compositionStore.get(compositionId);
+    if (!meta || meta.requests.length === 0) return null;
+
+    const freshResults = await this.replayGetRequests(meta);
+    if (freshResults.length === 0) return null;
+
+    const newCompositionId = crypto.randomUUID();
+    const { composed } = await getRenderInstructions(
+      this.openai,
+      meta.userIntent,
+      freshResults,
+      newCompositionId,
+      meta.compositionName
+    );
+
+    if (composed) {
+      // Replace the old entry under the original compositionId so the frontend ID stays stable
+      this.compositionStore.set(compositionId, {
+        ...meta,
+        compositionName: composed.compositionName,
+      });
+      // Return with the original compositionId so App.tsx can swap it in place
+      return { ...composed, compositionId };
+    }
+    return null;
+  }
+
+  /** Re-execute stored GET requests and return fresh ToolResults. */
+  private async replayGetRequests(meta: CompositionMeta): Promise<ToolResult[]> {
+    const results: ToolResult[] = [];
+    for (const req of meta.requests) {
+      const result = await executeToolCall(
+        this.registry,
+        req.operationId,
+        req.args
+      );
+      if (!result.error && result.data !== null) {
+        const entry = this.registry.lookup(req.operationId);
+        results.push({
+          operationId: req.operationId,
+          data: result.data,
+          method: "GET",
+          resource: extractResource(entry?.endpoint.path ?? ""),
+        });
+      }
+    }
+    return results;
   }
 
   resetHistory(): void {
     this.history = [this.history[0]];
-    this.lastToolResults = [];
-    this.lastUserIntent = "";
+    this.compositionStore.clear();
   }
 }

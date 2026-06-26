@@ -3,6 +3,8 @@ import { DataTable } from "./registry/DataTable";
 import { DetailCard } from "./registry/DetailCard";
 import { ConfirmationBanner } from "./registry/ConfirmationBanner";
 import { StatsList } from "./registry/StatsList";
+import { StatsChart } from "./registry/StatsChart";
+import { KanbanBoard } from "./registry/KanbanBoard";
 import { EmptyState } from "./registry/EmptyState";
 import { JsonViewer } from "./registry/JsonViewer";
 
@@ -44,6 +46,28 @@ function renderComponent(instruction: RenderInstruction, key: string) {
           key={key}
           title={props.title as string | undefined}
           items={(props.items as { label: string; value: string }[]) ?? []}
+        />
+      );
+    case "StatsChart":
+      return (
+        <StatsChart
+          key={key}
+          title={props.title as string | undefined}
+          items={(props.items as { label: string; value: number }[]) ?? []}
+          type={(props.type as "bar" | "pie") ?? "bar"}
+        />
+      );
+    case "KanbanBoard":
+      return (
+        <KanbanBoard
+          key={key}
+          title={props.title as string | undefined}
+          columns={
+            (props.columns as {
+              name: string;
+              cards: { title: string; subtitle?: string; tags?: string[] }[];
+            }[]) ?? []
+          }
         />
       );
     case "EmptyState":
@@ -109,23 +133,55 @@ function SidebarMainLayout({ renders }: { renders: RenderInstruction[] }) {
   );
 }
 
+function CompositionBlock({
+  comp,
+  isRefreshing,
+}: {
+  comp: ComposedRender;
+  isRefreshing: boolean;
+}) {
+  const { layout, renders } = comp;
+
+  return (
+    <div style={styles.compositionBlock}>
+      {/* Per-composition refresh overlay */}
+      {isRefreshing && (
+        <div style={styles.refreshOverlay}>
+          <span style={styles.refreshSpinner}>↻</span>
+          <span style={styles.refreshLabel}>Refreshing…</span>
+        </div>
+      )}
+      <div style={{ opacity: isRefreshing ? 0.4 : 1, transition: "opacity 0.2s" }}>
+        {layout === "grid-2col" ? (
+          <Grid2ColLayout renders={renders} />
+        ) : layout === "sidebar-main" ? (
+          <SidebarMainLayout renders={renders} />
+        ) : (
+          <StackLayout renders={renders} />
+        )}
+      </div>
+    </div>
+  );
+}
+
 interface RenderPanelProps {
-  composed: ComposedRender | null;
+  compositions: ComposedRender[];
   availableCompositions: string[];
   activeComposition: string;
   rerenderLoading: boolean;
+  refreshingIds: Set<string>;
   onSelectComposition: (name: string) => void;
 }
 
 export function RenderPanel({
-  composed,
+  compositions,
   availableCompositions,
   activeComposition,
   rerenderLoading,
+  refreshingIds,
   onSelectComposition,
 }: RenderPanelProps) {
   const showPills = availableCompositions.length > 1;
-  const hasContent = composed && composed.renders.length > 0;
 
   const pillBar = showPills ? (
     <div style={styles.pills}>
@@ -149,7 +205,7 @@ export function RenderPanel({
     <div style={styles.badge}>{activeComposition}</div>
   ) : null;
 
-  if (!hasContent) {
+  if (compositions.length === 0) {
     return (
       <div style={styles.emptyPanel}>
         {pillBar && <div style={styles.pillBarStandalone}>{pillBar}</div>}
@@ -165,19 +221,17 @@ export function RenderPanel({
     );
   }
 
-  const { layout, renders } = composed;
-
   return (
     <div style={styles.panel}>
       {pillBar}
-      <div style={styles.content}>
-        {layout === "grid-2col" ? (
-          <Grid2ColLayout renders={renders} />
-        ) : layout === "sidebar-main" ? (
-          <SidebarMainLayout renders={renders} />
-        ) : (
-          <StackLayout renders={renders} />
-        )}
+      <div style={styles.compositionList}>
+        {compositions.map((comp) => (
+          <CompositionBlock
+            key={comp.compositionId}
+            comp={comp}
+            isRefreshing={refreshingIds.has(comp.compositionId)}
+          />
+        ))}
       </div>
     </div>
   );
@@ -187,7 +241,25 @@ const styles: Record<string, React.CSSProperties> = {
   panel: { padding: 20, height: "100%", overflowY: "auto", boxSizing: "border-box" },
   emptyPanel: { height: "100%", display: "flex", flexDirection: "column" },
   pillBarStandalone: { padding: "16px 20px 0", flexShrink: 0 },
-  content: { marginTop: 12 },
+  compositionList: { display: "flex", flexDirection: "column", gap: 24, marginTop: 12 },
+  compositionBlock: { position: "relative" },
+  refreshOverlay: {
+    position: "absolute",
+    inset: 0,
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    zIndex: 10,
+    pointerEvents: "none",
+  },
+  refreshSpinner: {
+    fontSize: 18,
+    color: "#2563eb",
+    animation: "spin 1s linear infinite",
+    display: "inline-block",
+  },
+  refreshLabel: { fontSize: 12, color: "#2563eb", fontWeight: 500 },
   pills: { display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 16 },
   pill: {
     padding: "4px 12px", borderRadius: 20, fontSize: 11, fontWeight: 500,

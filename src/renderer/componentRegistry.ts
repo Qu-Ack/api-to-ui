@@ -153,6 +153,81 @@ export const COMPONENT_TOOLS: OpenAI.ChatCompletionTool[] = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "renderKanbanBoard",
+      description:
+        "Render items as a Kanban board with named columns. Use when items have a status or stage that maps to distinct columns (e.g. Pending / In Progress / Done). Group items into columns based on their status field.",
+      parameters: {
+        type: "object",
+        required: ["columns"],
+        properties: {
+          title: { type: "string", description: "Optional heading above the board." },
+          columns: {
+            type: "array",
+            description: "Each column is a swimlane. Create one column per distinct status/stage value found in the data.",
+            items: {
+              type: "object",
+              required: ["name", "cards"],
+              properties: {
+                name: { type: "string", description: "Column heading. Use meaningful human-readable names — NEVER use 'Yes'/'No' or 'True'/'False'. Map boolean fields to semantic names: completed=true → 'Completed', completed=false → 'Pending'. For status strings use the value directly (e.g. 'In Progress', 'Done')." },
+                cards: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    required: ["title"],
+                    properties: {
+                      title: { type: "string", description: "Primary text shown on the card (the item name or title)." },
+                      subtitle: { type: "string", description: "Optional secondary text (e.g. due date, assignee)." },
+                      tags: {
+                        type: "array",
+                        items: { type: "string" },
+                        description: "Optional short labels shown as badges (e.g. priority, category).",
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "renderStatsChart",
+      description:
+        "Render aggregate statistics as a bar chart. Use when you want to visualise counts or numeric summaries (e.g. todos by status, users by role). Do NOT use for raw item lists — use renderDataTable for those.",
+      parameters: {
+        type: "object",
+        required: ["items"],
+        properties: {
+          title: { type: "string", description: "Optional heading above the chart." },
+          items: {
+            type: "array",
+            description:
+              "Each item is one bar. The label is the category name and value must be a number.",
+            items: {
+              type: "object",
+              required: ["label", "value"],
+              properties: {
+                label: { type: "string", description: "Bar label (e.g. 'Pending', 'Completed')." },
+                value: { type: "number", description: "Numeric value for the bar height." },
+              },
+            },
+          },
+          type: {
+            type: "string",
+            enum: ["bar", "pie"],
+            description: "Chart type. Default is 'bar'.",
+          },
+        },
+      },
+    },
+  },
 ];
 
 const TOOL_NAME_TO_COMPONENT: Record<string, ComponentName> = {
@@ -160,6 +235,8 @@ const TOOL_NAME_TO_COMPONENT: Record<string, ComponentName> = {
   renderDetailCard: "DetailCard",
   renderConfirmationBanner: "ConfirmationBanner",
   renderStatsList: "StatsList",
+  renderStatsChart: "StatsChart",
+  renderKanbanBoard: "KanbanBoard",
   renderEmptyState: "EmptyState",
   renderJsonViewer: "JsonViewer",
 };
@@ -181,7 +258,7 @@ export function parseRenderInstructions(
       continue;
     }
 
-    instructions.push({ component, slot, props });
+    instructions.push({ component, slot, props, sourceResources: [] });
   }
 
   return instructions;

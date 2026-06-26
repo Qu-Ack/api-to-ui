@@ -78,6 +78,21 @@ async function main() {
     }
   });
 
+  app.post("/api/refresh", async (req: Request, res: Response) => {
+    const { compositionId } = req.body as { compositionId?: string };
+    if (!compositionId || typeof compositionId !== "string") {
+      res.status(400).json({ error: "compositionId is required" });
+      return;
+    }
+    try {
+      const composed = await agent.refresh(compositionId);
+      res.json({ composed });
+    } catch (err) {
+      console.error("Refresh error:", err);
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
   app.get("/api/info", (_req: Request, res: Response) => {
     res.json({
       specPath,
