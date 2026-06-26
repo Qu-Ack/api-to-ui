@@ -63,6 +63,21 @@ async function main() {
     res.json({ ok: true });
   });
 
+  app.post("/api/rerender", async (req: Request, res: Response) => {
+    const { compositionName } = req.body as { compositionName?: string };
+    if (!compositionName || typeof compositionName !== "string") {
+      res.status(400).json({ error: "compositionName is required" });
+      return;
+    }
+    try {
+      const composed = await agent.rerender(compositionName);
+      res.json({ composed });
+    } catch (err) {
+      console.error("Rerender error:", err);
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
   app.get("/api/info", (_req: Request, res: Response) => {
     res.json({
       specPath,

@@ -45,7 +45,14 @@ export interface ComposedRender {
   renders: RenderInstruction[];
 }
 
+export interface ToolResult {
+  operationId: string;
+  data: unknown;
+  method: HttpMethod;
+}
+
 export interface ChatResult {
   text: string;
   composed: ComposedRender | null;
+  availableCompositions: string[];
 }

@@ -5,9 +5,37 @@ import type { ChatResult, ComposedRender } from "./types";
 
 export default function App() {
   const [composed, setComposed] = useState<ComposedRender | null>(null);
+  const [availableCompositions, setAvailableCompositions] = useState<string[]>([]);
+  const [activeComposition, setActiveComposition] = useState<string>("");
+  const [rerenderLoading, setRerenderLoading] = useState(false);
 
   function handleNewRender(result: ChatResult) {
-    if (result.composed) setComposed(result.composed);
+    if (result.composed) {
+      setComposed(result.composed);
+      setActiveComposition(result.composed.compositionName);
+      // Only update the pill list when a new render is actually produced —
+      // conversational turns return composed:null and should leave the panel alone.
+      setAvailableCompositions(result.availableCompositions ?? []);
+    }
+  }
+
+  async function handleSelectComposition(name: string) {
+    if (name === activeComposition || rerenderLoading) return;
+    setActiveComposition(name);
+    setRerenderLoading(true);
+    try {
+      const res = await fetch("/api/rerender", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ compositionName: name }),
+      });
+      const data = (await res.json()) as { composed: ComposedRender | null };
+      if (data.composed) setComposed(data.composed);
+    } catch {
+      setActiveComposition(composed?.compositionName ?? "");
+    } finally {
+      setRerenderLoading(false);
+    }
   }
 
   return (
@@ -17,7 +45,13 @@ export default function App() {
       </div>
       <div style={styles.renderCol}>
         <div style={styles.renderHeader}>Preview</div>
-        <RenderPanel composed={composed} />
+        <RenderPanel
+          composed={composed}
+          availableCompositions={availableCompositions}
+          activeComposition={activeComposition}
+          rerenderLoading={rerenderLoading}
+          onSelectComposition={handleSelectComposition}
+        />
       </div>
     </div>
   );

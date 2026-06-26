@@ -31,7 +31,13 @@ function coerceProps(component: ComponentName, raw: Record<string, unknown>): Re
             );
           })
         : [];
-      return { title: raw.title ?? undefined, columns, rows, emptyMessage: raw.emptyMessage ?? undefined };
+      return {
+        title: raw.title ?? undefined,
+        columns,
+        rows,
+        emptyMessage: raw.emptyMessage ?? undefined,
+        displayAs: raw.displayAs ?? undefined,
+      };
     }
     case "DetailCard": {
       const fields = Array.isArray(raw.fields)
@@ -150,7 +156,8 @@ async function fillSlots(
     const parsed = parseRenderInstructions(toolCalls, slot.name);
     const coerced = parsed.map((ri) => ({
       ...ri,
-      props: coerceProps(ri.component, ri.props),
+      // Merge slot-level defaultProps (e.g. displayAs: "cards" for cards-grid)
+      props: coerceProps(ri.component, { ...ri.props, ...(slot.defaultProps ?? {}) }),
     }));
 
     allInstructions.push(...coerced);
@@ -164,11 +171,14 @@ async function fillSlots(
 export async function getRenderInstructions(
   openai: OpenAI,
   userIntent: string,
-  toolResults: { operationId: string; data: unknown }[]
+  toolResults: { operationId: string; data: unknown }[],
+  forceCompositionName?: string
 ): Promise<ComposedRender | null> {
   if (toolResults.length === 0) return null;
 
-  const compositionName = await pickComposition(openai, userIntent, toolResults);
+  const compositionName = forceCompositionName
+    ?? await pickComposition(openai, userIntent, toolResults);
+
   const composition = getComposition(compositionName);
   if (!composition) return null;
 

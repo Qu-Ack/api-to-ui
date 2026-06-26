@@ -23,6 +23,7 @@ export interface ComposedRender {
 export interface ChatResult {
   text: string;
   composed: ComposedRender | null;
+  availableCompositions: string[];
 }
 
 export interface ChatMessage {

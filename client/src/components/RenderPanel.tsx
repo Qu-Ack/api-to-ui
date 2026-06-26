@@ -18,6 +18,7 @@ function renderComponent(instruction: RenderInstruction, key: string) {
           columns={(props.columns as string[]) ?? []}
           rows={(props.rows as Record<string, string>[]) ?? []}
           emptyMessage={props.emptyMessage as string | undefined}
+          displayAs={(props.displayAs as "table" | "cards") ?? "table"}
         />
       );
     case "DetailCard":
@@ -110,36 +111,94 @@ function SidebarMainLayout({ renders }: { renders: RenderInstruction[] }) {
 
 interface RenderPanelProps {
   composed: ComposedRender | null;
+  availableCompositions: string[];
+  activeComposition: string;
+  rerenderLoading: boolean;
+  onSelectComposition: (name: string) => void;
 }
 
-export function RenderPanel({ composed }: RenderPanelProps) {
-  if (!composed || composed.renders.length === 0) {
+export function RenderPanel({
+  composed,
+  availableCompositions,
+  activeComposition,
+  rerenderLoading,
+  onSelectComposition,
+}: RenderPanelProps) {
+  const showPills = availableCompositions.length > 1;
+  const hasContent = composed && composed.renders.length > 0;
+
+  const pillBar = showPills ? (
+    <div style={styles.pills}>
+      {availableCompositions.map((name) => {
+        const isActive = name === activeComposition;
+        const isLoading = rerenderLoading && isActive;
+        return (
+          <button
+            key={name}
+            style={isActive ? styles.pillActive : styles.pill}
+            onClick={() => !rerenderLoading && onSelectComposition(name)}
+            disabled={rerenderLoading && !isActive}
+            title={name}
+          >
+            {isLoading ? "…" : name}
+          </button>
+        );
+      })}
+    </div>
+  ) : activeComposition ? (
+    <div style={styles.badge}>{activeComposition}</div>
+  ) : null;
+
+  if (!hasContent) {
     return (
-      <div style={styles.placeholder}>
-        <div style={styles.placeholderIcon}>⬜</div>
-        <p style={styles.placeholderText}>UI will appear here when you query the API</p>
+      <div style={styles.emptyPanel}>
+        {pillBar && <div style={styles.pillBarStandalone}>{pillBar}</div>}
+        <div style={styles.placeholder}>
+          <div style={styles.placeholderIcon}>⬜</div>
+          <p style={styles.placeholderText}>
+            {availableCompositions.length > 1
+              ? "Click a view above to render the data"
+              : "UI will appear here when you query the API"}
+          </p>
+        </div>
       </div>
     );
   }
 
-  const { layout, renders, compositionName } = composed;
+  const { layout, renders } = composed;
 
   return (
     <div style={styles.panel}>
-      <div style={styles.badge}>{compositionName}</div>
-      {layout === "grid-2col" ? (
-        <Grid2ColLayout renders={renders} />
-      ) : layout === "sidebar-main" ? (
-        <SidebarMainLayout renders={renders} />
-      ) : (
-        <StackLayout renders={renders} />
-      )}
+      {pillBar}
+      <div style={styles.content}>
+        {layout === "grid-2col" ? (
+          <Grid2ColLayout renders={renders} />
+        ) : layout === "sidebar-main" ? (
+          <SidebarMainLayout renders={renders} />
+        ) : (
+          <StackLayout renders={renders} />
+        )}
+      </div>
     </div>
   );
 }
 
 const styles: Record<string, React.CSSProperties> = {
   panel: { padding: 20, height: "100%", overflowY: "auto", boxSizing: "border-box" },
+  emptyPanel: { height: "100%", display: "flex", flexDirection: "column" },
+  pillBarStandalone: { padding: "16px 20px 0", flexShrink: 0 },
+  content: { marginTop: 12 },
+  pills: { display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 16 },
+  pill: {
+    padding: "4px 12px", borderRadius: 20, fontSize: 11, fontWeight: 500,
+    cursor: "pointer", border: "1px solid #cbd5e1", background: "#fff",
+    color: "#475569", letterSpacing: "0.03em", transition: "all 0.1s",
+  },
+  pillActive: {
+    padding: "4px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
+    cursor: "default", border: "1px solid #2563eb", background: "#2563eb",
+    color: "#fff", letterSpacing: "0.03em",
+  },
   badge: {
     display: "inline-block", marginBottom: 16,
     padding: "2px 10px", borderRadius: 20,
