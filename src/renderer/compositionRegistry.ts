@@ -200,9 +200,11 @@ export function extractExactCompositionName(message: string): string | null {
  * Intentionally broad — false positives just cause an extra LLM call, false negatives lose the change.
  */
 export function looksLikeViewChangeRequest(message: string): boolean {
-  const hasActionVerb = /\b(show|display|render|view|format|as|switch|change)\b/i.test(message);
   const hasLayoutWord = /\b(chart|graph|table|kanban|board|cards?|list|split|sidebar|stats?|visual|pie|bar)\b/i.test(message);
-  return hasActionVerb && hasLayoutWord;
+  if (!hasLayoutWord) return false;
+  // Broad action signal — any of these combined with a layout word means view change intent
+  const hasActionSignal = /\b(show|display|render|view|format|as|switch|change|give|want|prefer|use|make|put|just|only|instead|different|another|new)\b/i.test(message);
+  return hasActionSignal;
 }
 
 // ── Compatible compositions heuristic ─────────────────────────────────────────
