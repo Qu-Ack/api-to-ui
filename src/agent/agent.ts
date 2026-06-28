@@ -1,11 +1,9 @@
 import OpenAI from "openai";
-import type { ActiveChatResult, ActiveLayout, CandidateMatch, LayoutSlotState, ToolResult } from "../types.js";
+import type { ActiveChatResult, ActiveLayout, LayoutSlotState, ToolResult } from "../types.js";
 import type { ToolRegistry } from "../registry/toolRegistry.js";
 import { executeToolCall } from "../executor/httpExecutor.js";
-import { matchComponents } from "../renderer/componentMatcher.js";
-import { resolveSlots } from "../renderer/slotResolver.js";
-import { pickComponents } from "../renderer/componentPicker.js";
-import { applySlotAssignments } from "../renderer/slotTransformer.js";
+import { runDirector } from "../renderer/director.js";
+import { applySlotDecisions } from "../renderer/slotTransformer.js";
 import { refreshSlot } from "../renderer/slotRefresher.js";
 import { LAYOUT_MAP, DEFAULT_LAYOUT_ID, INVALIDATION_MAP } from "../catalog/index.js";
 
@@ -29,14 +27,7 @@ function buildEmptyLayout(): ActiveLayout {
   };
 }
 
-/**
- * Merges a list of updated slots back into a layout.
- * Slots not in the updated list are returned unchanged — no field clobbering.
- */
-function mergeRefreshedSlots(
-  layout: ActiveLayout,
-  updated: LayoutSlotState[]
-): ActiveLayout {
+function mergeRefreshedSlots(layout: ActiveLayout, updated: LayoutSlotState[]): ActiveLayout {
   const byId = new Map(updated.map((s) => [s.slotId, s]));
   return {
     ...layout,
@@ -83,74 +74,11 @@ function extractResource(path: string): string {
 
 interface StoredGetRequest {
   operationId: string;
-  args: Record<string, unknown>;  // stored as object, serialized only at call boundary
-}
-
-// ── Full render pipeline ──────────────────────────────────────────────────────
-
-/**
- * Runs the full slot-first rendering pipeline:
- *   1. matchComponents        — structural pass → CandidateMatch[]
- *   2. resolveSlots           — LLM: which slots to update + per-slot intent
- *   3. pickComponents         — LLM (parallel per slot): pick component
- *   4. applySlotAssignments   — field mapper + prop assembler + write SlotDataState
- */
-async function runRenderPipeline(
-  dataForMatching: ToolResult[],
-  sourceArgsByOperationId: Map<string, Record<string, unknown>>,
-  currentLayout: ActiveLayout,
-  query: string,
-  openai: OpenAI,
-  options: { isRefresh?: boolean } = {}
-): Promise<{ layout: ActiveLayout; placedSomething: boolean }> {
-  const merged: Record<string, unknown> = {};
-  for (const r of dataForMatching) merged[r.operationId] = r.data;
-
-  const candidates: CandidateMatch[] = matchComponents(merged);
-  console.log(
-    `[Matcher] ${candidates.length} candidate(s):`,
-    candidates.map((c) => `${c.sourcePath}→[${c.candidates.join(",")}]`).join(", ") || "(none)"
-  );
-
-  if (candidates.length === 0) return { layout: currentLayout, placedSomething: false };
-
-  const resolutions = await resolveSlots(candidates, currentLayout, query, openai, options);
-  console.log(
-    `[SlotResolver] ${resolutions.length} resolution(s):`,
-    resolutions.map((r) => `${r.slotId}=${r.sourcePath}("${r.intent}")`).join(" ") || "(none)"
-  );
-
-  if (resolutions.length === 0) return { layout: currentLayout, placedSomething: false };
-
-  const assignments = await pickComponents(resolutions, candidates, currentLayout.layoutId, openai);
-  console.log(
-    `[ComponentPicker] assignments:`,
-    assignments.map((a) => `${a.slotId}=${a.sourcePath}→${a.componentName}`).join(" ")
-  );
-
-  const layout = await applySlotAssignments(
-    assignments,
-    candidates,
-    currentLayout,
-    query,
-    openai,
-    sourceArgsByOperationId
-  );
-  console.log(
-    `[SlotTransformer] slots:`,
-    layout.slots.map((s) => `(${s.row},${s.col})=${s.render?.component ?? "null"}`).join(" ")
-  );
-
-  const placedSomething = assignments.some((a) => a.sourcePath !== "empty");
-  return { layout, placedSomething };
+  args: Record<string, unknown>;
 }
 
 // ── Fast-path invalidation refresh ───────────────────────────────────────────
 
-/**
- * After a mutation, finds all slots whose resourceTags overlap the mutation's
- * invalidation tags and re-renders them without any LLM calls.
- */
 async function runInvalidationRefresh(
   mutationOperationIds: string[],
   currentLayout: ActiveLayout,
@@ -167,11 +95,11 @@ async function runInvalidationRefresh(
   if (affectedSlots.length === 0) return currentLayout;
 
   console.log(
-    `[Invalidation] tags=${[...mutatedTags].join(",")} → refreshing slots: ${affectedSlots.map((s) => s.slotId).join(", ")}`
+    `[Invalidation] tags=${[...mutatedTags].join(",")} → refreshing slots: ` +
+    affectedSlots.map((s) => s.slotId).join(", ")
   );
 
   const results = await Promise.all(affectedSlots.map((s) => refreshSlot(s, registry)));
-
   results
     .filter((r) => !r.refreshed)
     .forEach((r) =>
@@ -191,7 +119,6 @@ export class Agent {
   private activeLayout: ActiveLayout = buildEmptyLayout();
   private layoutSourceRequests: StoredGetRequest[] = [];
   private lastUserMessage: string = "";
-  private lastPlacementQuery: string = "";
 
   constructor(apiKey: string, registry: ToolRegistry) {
     this.openai = new OpenAI({ apiKey });
@@ -251,7 +178,6 @@ export class Agent {
               });
 
               if (method === "GET") {
-                // Parse args to object at collection time — not at replay time
                 let parsedArgs: Record<string, unknown> = {};
                 try { parsedArgs = JSON.parse(tc.function.arguments) as Record<string, unknown>; } catch { /* empty args */ }
                 turnGetRequests.push({ operationId: tc.function.name, args: parsedArgs });
@@ -273,31 +199,20 @@ export class Agent {
       const text = message.content ?? "";
 
       const mutationResults = collectedResults.filter((r) => MUTATION_METHODS.has(r.method));
-      const mutatedResources = [
-        ...new Set(mutationResults.flatMap((r) => [r.resource])),
-      ];
+      const mutatedResources = [...new Set(mutationResults.map((r) => r.resource))];
 
       const getResults = collectedResults.filter((r) => r.method === "GET");
       const hasNewGetData = getResults.length > 0;
       const hasMutations = mutationResults.length > 0;
 
       if (hasNewGetData) {
-        // New data arrived — run the full pipeline
+        // New data — run the Director
         this.layoutSourceRequests = turnGetRequests;
-        const sourceArgsByOperationId = new Map(turnGetRequests.map((r) => [r.operationId, r.args]));
         try {
-          const { layout, placedSomething } = await runRenderPipeline(
-            getResults,
-            sourceArgsByOperationId,
-            this.activeLayout,
-            userMessage,
-            this.openai
-          );
-          this.activeLayout = layout;
-          if (placedSomething) this.lastPlacementQuery = userMessage;
+          this.activeLayout = await this.runDirectorPipeline(getResults, turnGetRequests, userMessage);
           this.refreshSystemPrompt();
         } catch (err) {
-          console.error("[RenderPipeline] Failed:", err);
+          console.error("[Director pipeline] Failed:", err);
         }
       } else if (hasMutations && this.activeLayout.slots.some((s) => s.dataState !== null)) {
         // Mutation only — fast-path invalidation refresh, no LLM calls
@@ -312,25 +227,18 @@ export class Agent {
           console.error("[InvalidationRefresh] Failed:", err);
         }
       } else if (this.layoutSourceRequests.length > 0) {
-        // View-change turn (no new data, no mutations) — replay prior requests through full pipeline
+        // View-change turn — replay prior GET requests through the Director
         const replayed = await this.replayGetRequests(this.layoutSourceRequests);
         if (replayed.length > 0) {
-          const sourceArgsByOperationId = new Map(
-            this.layoutSourceRequests.map((r) => [r.operationId, r.args])
-          );
           try {
-            const { layout, placedSomething } = await runRenderPipeline(
+            this.activeLayout = await this.runDirectorPipeline(
               replayed,
-              sourceArgsByOperationId,
-              this.activeLayout,
-              userMessage,
-              this.openai
+              this.layoutSourceRequests,
+              userMessage
             );
-            this.activeLayout = layout;
-            if (placedSomething) this.lastPlacementQuery = userMessage;
             this.refreshSystemPrompt();
           } catch (err) {
-            console.error("[RenderPipeline view-change] Failed:", err);
+            console.error("[Director pipeline view-change] Failed:", err);
           }
         }
       }
@@ -351,16 +259,51 @@ export class Agent {
     if (occupiedSlots.length === 0) return { activeLayout: this.activeLayout };
 
     const results = await Promise.all(occupiedSlots.map((s) => refreshSlot(s, this.registry)));
-
     results
       .filter((r) => !r.refreshed)
-      .forEach((r) =>
-        console.warn(`[SlotRefresher refresh] Failed for slot ${r.slot.slotId}`)
-      );
+      .forEach((r) => console.warn(`[SlotRefresher refresh] Failed for slot ${r.slot.slotId}`));
 
     this.activeLayout = mergeRefreshedSlots(this.activeLayout, results.map((r) => r.slot));
     this.refreshSystemPrompt();
     return { activeLayout: this.activeLayout };
+  }
+
+  private async runDirectorPipeline(
+    getResults: ToolResult[],
+    storedRequests: StoredGetRequest[],
+    userMessage: string
+  ): Promise<ActiveLayout> {
+    const decisions = await runDirector(
+      getResults,
+      this.activeLayout,
+      userMessage,
+      this.openai,
+      this.registry
+    );
+
+    console.log(
+      `[Director] ${decisions.length} decision(s):`,
+      decisions.map((d) => `${d.slotId}=${d.sourcePath}→${d.component}`).join(" ") || "(none)"
+    );
+
+    if (decisions.length === 0) return this.activeLayout;
+
+    const dataByOp = new Map(getResults.map((r) => [r.operationId, r.data]));
+    const sourceArgsByOp = new Map(storedRequests.map((r) => [r.operationId, r.args]));
+
+    const layout = await applySlotDecisions(
+      decisions,
+      dataByOp,
+      this.activeLayout,
+      sourceArgsByOp
+    );
+
+    console.log(
+      `[SlotTransformer] slots:`,
+      layout.slots.map((s) => `(${s.row},${s.col})=${s.render?.component ?? "null"}`).join(" ")
+    );
+
+    return layout;
   }
 
   private async replayGetRequests(requests: StoredGetRequest[]): Promise<ToolResult[]> {
@@ -369,7 +312,7 @@ export class Agent {
       const result = await executeToolCall(
         this.registry,
         req.operationId,
-        JSON.stringify(req.args)  // serialize at call boundary
+        JSON.stringify(req.args)
       );
       if (!result.error && result.data !== null) {
         const entry = this.registry.lookup(req.operationId);
@@ -388,7 +331,6 @@ export class Agent {
     this.activeLayout = buildEmptyLayout();
     this.layoutSourceRequests = [];
     this.lastUserMessage = "";
-    this.lastPlacementQuery = "";
     this.history = [
       { role: "system", content: buildSystemPrompt(this.registry, this.activeLayout) },
     ];

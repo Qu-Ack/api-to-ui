@@ -9,6 +9,11 @@ import { PieChart } from "./registry/PieChart";
 import { KanbanBoard } from "./registry/KanbanBoard";
 import { EmptyState } from "./registry/EmptyState";
 import { JsonViewer } from "./registry/JsonViewer";
+import { LineChart } from "./registry/LineChart";
+import { AreaChart } from "./registry/AreaChart";
+import { ScatterPlot } from "./registry/ScatterPlot";
+import { MetricGrid } from "./registry/MetricGrid";
+import { Timeline } from "./registry/Timeline";
 
 // ── Component renderer ────────────────────────────────────────────────────────
 
@@ -104,6 +109,56 @@ function renderComponent(instruction: RenderInstruction, key: string) {
           key={key}
           title={props.title as string | undefined}
           data={props.data}
+        />
+      );
+    case "LineChart":
+      return (
+        <LineChart
+          key={key}
+          title={props.title as string | undefined}
+          points={(props.points as { x: string; y: number }[]) ?? []}
+          xLabel={props.xLabel as string | undefined}
+          yLabel={props.yLabel as string | undefined}
+        />
+      );
+    case "AreaChart":
+      return (
+        <AreaChart
+          key={key}
+          title={props.title as string | undefined}
+          points={(props.points as { x: string; y: number }[]) ?? []}
+          xLabel={props.xLabel as string | undefined}
+          yLabel={props.yLabel as string | undefined}
+        />
+      );
+    case "ScatterPlot":
+      return (
+        <ScatterPlot
+          key={key}
+          title={props.title as string | undefined}
+          points={(props.points as { x: number; y: number; label?: string }[]) ?? []}
+          xLabel={props.xLabel as string | undefined}
+          yLabel={props.yLabel as string | undefined}
+        />
+      );
+    case "MetricGrid":
+      return (
+        <MetricGrid
+          key={key}
+          title={props.title as string | undefined}
+          metrics={
+            (props.metrics as { label: string; value: string; trend?: "up" | "down" | "neutral" }[]) ?? []
+          }
+        />
+      );
+    case "Timeline":
+      return (
+        <Timeline
+          key={key}
+          title={props.title as string | undefined}
+          events={
+            (props.events as { time: string; title: string; description?: string; tag?: string }[]) ?? []
+          }
         />
       );
     default:

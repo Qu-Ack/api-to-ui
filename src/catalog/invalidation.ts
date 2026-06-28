@@ -20,4 +20,22 @@ export const INVALIDATION_MAP: Record<string, string[]> = {
   createTodo:  ["todos"],
   updateTodo:  ["todos"],
   deleteTodo:  ["todos"],
+
+  // ── E-Commerce API ──────────────────────────────────────────────────────────
+  listProducts:      ["products"],
+  getProduct:        ["products"],
+  createProduct:     ["products", "analytics"],
+  updateProduct:     ["products", "analytics"],
+  deleteProduct:     ["products", "analytics"],
+
+  listCustomers:     ["customers"],
+  getCustomer:       ["customers"],
+  createCustomer:    ["customers"],
+
+  listOrders:        ["orders"],
+  getOrder:          ["orders"],
+  createOrder:       ["orders", "customers", "analytics"],
+  updateOrderStatus: ["orders", "analytics"],
+
+  getAnalytics:      ["analytics"],
 };
