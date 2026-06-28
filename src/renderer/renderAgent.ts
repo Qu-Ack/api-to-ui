@@ -81,9 +81,8 @@ function coerceProps(component: ComponentName, raw: Record<string, unknown>): Re
         : [];
       return { title: raw.title ?? undefined, columns };
     }
-    case "StatsChart": {
-      const validTypes = ["bar", "pie"] as const;
-      const chartType = validTypes.includes(raw.type as never) ? raw.type : "bar";
+    case "BarChart":
+    case "PieChart": {
       const items = Array.isArray(raw.items)
         ? raw.items.map((i) => {
             const item = typeof i === "object" && i !== null ? (i as Record<string, unknown>) : {};
@@ -97,7 +96,7 @@ function coerceProps(component: ComponentName, raw: Record<string, unknown>): Re
             return { label: toStr(item.label), value: isNaN(value) ? 0 : value };
           })
         : [];
-      return { title: raw.title ?? undefined, items, type: chartType };
+      return { title: raw.title ?? undefined, items };
     }
     case "EmptyState":
       return { message: toStr(raw.message), hint: raw.hint ? toStr(raw.hint) : undefined };

@@ -25,7 +25,7 @@ export const COMPOSITION_REGISTRY: CompositionDef[] = [
     slots: [
       {
         name: "summary",
-        accepts: ["StatsChart"],
+        accepts: ["BarChart"],
         required: false,
         description: "A StatsChart bar chart showing aggregate counts (total, completed, pending, etc.) as bars.",
       },
@@ -89,7 +89,7 @@ export const COMPOSITION_REGISTRY: CompositionDef[] = [
     slots: [
       {
         name: "sidebar",
-        accepts: ["StatsChart"],
+        accepts: ["BarChart"],
         required: true,
         description: "A StatsChart bar chart with aggregate counts shown in the left sidebar.",
       },
@@ -124,7 +124,7 @@ export const COMPOSITION_REGISTRY: CompositionDef[] = [
     slots: [
       {
         name: "chart",
-        accepts: ["StatsChart"],
+        accepts: ["BarChart"],
         required: true,
         description:
           "A StatsChart showing aggregate counts as a bar chart (e.g. todos by status, items by category).",

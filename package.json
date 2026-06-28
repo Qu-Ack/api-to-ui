@@ -10,7 +10,8 @@
     "server": "tsx examples/todos-server.ts",
     "web": "tsx src/server/index.ts",
     "build": "tsc",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
     "@apidevtools/swagger-parser": "^10.1.1",
@@ -23,6 +24,7 @@
   "devDependencies": {
     "@types/node": "^22.10.7",
     "tsx": "^4.19.2",
-    "typescript": "^5.7.3"
+    "typescript": "^5.7.3",
+    "vitest": "^4.1.9"
   }
 }

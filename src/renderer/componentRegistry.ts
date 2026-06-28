@@ -235,7 +235,7 @@ const TOOL_NAME_TO_COMPONENT: Record<string, ComponentName> = {
   renderDetailCard: "DetailCard",
   renderConfirmationBanner: "ConfirmationBanner",
   renderStatsList: "StatsList",
-  renderStatsChart: "StatsChart",
+  renderStatsChart: "BarChart",
   renderKanbanBoard: "KanbanBoard",
   renderEmptyState: "EmptyState",
   renderJsonViewer: "JsonViewer",

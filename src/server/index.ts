@@ -63,30 +63,10 @@ async function main() {
     res.json({ ok: true });
   });
 
-  app.post("/api/rerender", async (req: Request, res: Response) => {
-    const { compositionName } = req.body as { compositionName?: string };
-    if (!compositionName || typeof compositionName !== "string") {
-      res.status(400).json({ error: "compositionName is required" });
-      return;
-    }
+  app.post("/api/refresh", async (_req: Request, res: Response) => {
     try {
-      const composed = await agent.rerender(compositionName);
-      res.json({ composed });
-    } catch (err) {
-      console.error("Rerender error:", err);
-      res.status(500).json({ error: (err as Error).message });
-    }
-  });
-
-  app.post("/api/refresh", async (req: Request, res: Response) => {
-    const { compositionId } = req.body as { compositionId?: string };
-    if (!compositionId || typeof compositionId !== "string") {
-      res.status(400).json({ error: "compositionId is required" });
-      return;
-    }
-    try {
-      const composed = await agent.refresh(compositionId);
-      res.json({ composed });
+      const result = await agent.refresh();
+      res.json(result);
     } catch (err) {
       console.error("Refresh error:", err);
       res.status(500).json({ error: (err as Error).message });

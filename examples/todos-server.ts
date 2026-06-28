@@ -5,18 +5,17 @@ app.use(express.json());
 
 interface Todo {
   id: number;
-  userId: number;
   title: string;
   completed: boolean;
 }
 
 let nextId = 6;
 const todos: Todo[] = [
-  { id: 1, userId: 1, title: "Buy groceries",        completed: false },
-  { id: 2, userId: 1, title: "Walk the dog",          completed: true  },
-  { id: 3, userId: 2, title: "Finish project report", completed: false },
-  { id: 4, userId: 2, title: "Call the dentist",      completed: false },
-  { id: 5, userId: 1, title: "Read a book",           completed: true  },
+  { id: 1, title: "Buy groceries",        completed: false },
+  { id: 2, title: "Walk the dog",          completed: true  },
+  { id: 3, title: "Finish project report", completed: false },
+  { id: 4, title: "Call the dentist",      completed: false },
+  { id: 5, title: "Read a book",           completed: true  },
 ];
 
 // GET /todos
@@ -37,14 +36,14 @@ app.get("/todos", (req: Request, res: Response) => {
 
 // POST /todos
 app.post("/todos", (req: Request, res: Response) => {
-  const { title, userId, completed = false } = req.body as Partial<Todo>;
+  const { title, completed = false } = req.body as Partial<Todo>;
 
-  if (!title || userId === undefined) {
-    res.status(400).json({ error: "title and userId are required" });
+  if (!title) {
+    res.status(400).json({ error: "title is required" });
     return;
   }
 
-  const todo: Todo = { id: nextId++, userId: Number(userId), title, completed: Boolean(completed) };
+  const todo: Todo = { id: nextId++, title, completed: Boolean(completed) };
   todos.push(todo);
   res.status(201).json(todo);
 });
@@ -91,6 +90,6 @@ app.listen(PORT, () => {
   console.log(`Todos API running at http://localhost:${PORT}`);
   console.log("\nSeeded todos:");
   todos.forEach((t) =>
-    console.log(`  [${t.id}] ${t.title} (user ${t.userId}) — ${t.completed ? "done" : "pending"}`)
+    console.log(`  [${t.id}] ${t.title} — ${t.completed ? "done" : "pending"}`)
   );
 });

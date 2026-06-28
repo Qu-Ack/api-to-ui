@@ -9,14 +9,8 @@ paths:
     get:
       operationId: listTodos
       summary: List all todos
-      description: Returns a list of todos, optionally filtered by userId or completion status.
+      description: Returns a list of todos, optionally filtered by completion status.
       parameters:
-        - name: userId
-          in: query
-          required: false
-          description: Filter todos by user ID
-          schema:
-            type: integer
         - name: completed
           in: query
           required: false
@@ -38,14 +32,10 @@ paths:
               type: object
               required:
                 - title
-                - userId
               properties:
                 title:
                   type: string
                   description: The todo title
-                userId:
-                  type: integer
-                  description: ID of the user who owns this todo
                 completed:
                   type: boolean
                   description: Whether the todo is completed

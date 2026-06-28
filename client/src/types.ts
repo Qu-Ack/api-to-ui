@@ -3,7 +3,9 @@ export type ComponentName =
   | "DetailCard"
   | "ConfirmationBanner"
   | "StatsList"
-  | "StatsChart"
+  | "NumberCard"
+  | "BarChart"
+  | "PieChart"
   | "KanbanBoard"
   | "EmptyState"
   | "JsonViewer";
@@ -25,16 +27,36 @@ export interface ComposedRender {
   sourceResources: string[];
 }
 
+// Legacy ChatResult — kept for ChatPanel compatibility
 export interface ChatResult {
   text: string;
   composed: ComposedRender | null;
-  availableCompositions: string[];
+  availableCompositions?: string[];
   mutatedResources: string[];
-  isRerender: boolean;
+  isRerender?: boolean;
+  // Dynamic layout fields
+  activeLayout?: ActiveLayout | null;
 }
 
 export interface ChatMessage {
   role: "user" | "assistant";
   text: string;
   composed?: ComposedRender | null;
+}
+
+// ── Dynamic Layout System ─────────────────────────────────────────────────────
+
+export type LayoutId = "grid-2x2";
+
+export interface LayoutSlotState {
+  slotId: string;
+  row: number;
+  col: number;
+  render: RenderInstruction | null;
+}
+
+export interface ActiveLayout {
+  layoutId: LayoutId;
+  slots: LayoutSlotState[];
+  sourceResources: string[];
 }

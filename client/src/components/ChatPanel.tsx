@@ -31,7 +31,7 @@ export function ChatPanel({ onNewRender }: ChatPanelProps) {
       });
 
       const data = (await res.json()) as ChatResult;
-      setMessages((prev) => [...prev, { role: "assistant", text: data.text, composed: data.composed }]);
+      setMessages((prev) => [...prev, { role: "assistant", text: data.text }]);
       onNewRender(data);
     } catch {
       setMessages((prev) => [
@@ -46,7 +46,7 @@ export function ChatPanel({ onNewRender }: ChatPanelProps) {
   async function reset() {
     await fetch("/api/reset", { method: "POST" });
     setMessages([]);
-    onNewRender({ text: "", composed: null });
+    onNewRender({ text: "", activeLayout: null, mutatedResources: [] });
   }
 
   return (
