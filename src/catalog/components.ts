@@ -1,44 +1,52 @@
 /**
  * Component catalog — the single source of truth for every UI component.
  *
- * Each ComponentDef has:
- *   name        — matches ComponentName in types.ts
- *   description — one-line neutral description for LLM prompts
- *   propContract — what fieldMapping keys the Director must supply (shown in Director prompt)
- *
  * To add a component:
- *   1. Add a ComponentDef entry below.
+ *   1. Add a ComponentDef entry below (name, description, checks[]).
  *   2. Add the React component in client/src/components/registry/.
  *   3. Add a renderComponent case in client/src/components/LayoutPanel.tsx.
  *   4. Add prop assembly in src/renderer/propAssembler.ts.
+ *   5. Add field mapping in src/renderer/fieldMapper.ts.
+ *
+ * Everything in this file (descriptions, contracts) is automatically picked up
+ * by the semantic pass, layout picker, and structural pass — no other files need
+ * to be changed for the LLM-facing metadata.
  */
 
 import type { ComponentName } from "../types.js";
+import {
+  isPlainObject,
+  isObjectArray,
+  allValuesPrimitive,
+  allValuesNumeric,
+  countScalars,
+  hasEnumField,
+} from "./helpers.js";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 export interface ComponentDef {
+  /** Must match a value in the ComponentName union in types.ts. */
   name: ComponentName;
+  /** One-line neutral description shown to the LLM when picking a component. */
   description: string;
   /**
-   * Plain-text description of what fieldMapping keys the Director must provide.
-   * Shown verbatim in the Director's system prompt so the LLM knows exactly
-   * what to fill in for each component.
+   * Structural predicates. A data node qualifies for this component when at
+   * least one predicate returns true. Multiple entries are unioned (OR).
    */
-  propContract: string;
+  checks: ((node: unknown) => boolean)[];
 }
 
 // ── Visualization guidance ────────────────────────────────────────────────────
+// General, neutral principles given to the semantic-pass LLM.
+// Edit this to change how the LLM reasons about chart vs table vs card choices.
 
 export const VIZ_GUIDANCE = `
 General visualization principles:
 - Tables suit homogeneous lists of records where each item has the same shape.
 - Key-value summaries suit flat objects that contain labelled metrics or properties.
 - Charts suit numeric distributions, aggregates, or counts across categories.
-- Line/area charts suit data with a time or sequential axis.
-- Scatter plots suit correlation between two numeric measurements.
 - Grouped columns (kanban) suit items that share a workflow status or stage.
-- Timelines suit arrays of events with a timestamp and a text headline.
 - Detail cards suit a single rich record viewed in isolation.
 - Raw JSON is a last resort for shapes that don't fit any of the above.
 `.trim();
@@ -47,123 +55,120 @@ General visualization principles:
 
 export const COMPONENTS: ComponentDef[] = [
   {
-    name: "DataTable",
-    description: "Renders a list of records as a tabular grid with column headers.",
-    propContract:
-      "visibleFields: (optional) list of field names to show as columns — omit internal IDs and foreign keys. If omitted, all fields are shown.",
-  },
-
-  {
-    name: "DetailCard",
-    description: "Renders a single object as a key-value card for inspecting one record in detail.",
-    propContract:
-      "visibleFields: (optional) list of field names to show. If omitted, all fields are shown.",
-  },
-
-  {
     name: "StatsList",
     description:
       "Renders a compact grid of labelled metric tiles. Use for 2+ heterogeneous key-value pairs where no single number deserves prominence (e.g. a stats summary object).",
-    propContract: "No fieldMapping required — keys become labels automatically.",
-  },
-
-  {
-    name: "MetricGrid",
-    description:
-      "Enhanced metric display with bold values and optional trend indicators. Use over StatsList when you want visual emphasis on KPI values.",
-    propContract:
-      "No fieldMapping required — keys become metric labels automatically.",
+    checks: [
+      // Flat object — all primitive values, 2+ keys (key-value summary / stats)
+      (node) =>
+        isPlainObject(node) &&
+        allValuesPrimitive(node) &&
+        Object.keys(node).length >= 2,
+    ],
   },
 
   {
     name: "NumberCard",
     description:
-      "Renders a single metric prominently — one large number with a label. Use for a bare numeric value or a single-entry numeric object.",
-    propContract: "No fieldMapping required.",
+      "Renders a single metric prominently — one large number with a label. Use for a bare numeric value or a single-entry numeric object (e.g. { total: 42 }).",
+    checks: [
+      // Standalone number at a leaf path
+      (node) => typeof node === "number",
+      // Single-key flat object whose only value is numeric
+      (node) =>
+        isPlainObject(node) &&
+        Object.keys(node).length === 1 &&
+        allValuesNumeric(node),
+    ],
   },
 
   {
     name: "BarChart",
     description:
-      "Renders a vertical bar chart for comparing values across independent categories. Use for distributions, counts, or ranked comparisons.",
-    propContract:
-      "One of two patterns:\n" +
-      "  Pattern A — pre-aggregated array (e.g. [{category, revenue}]):\n" +
-      "    labelField: (required) field whose value becomes the bar label\n" +
-      "    valueField: (required) field whose value is the bar height\n" +
-      "  Pattern B — raw item array (e.g. [{id, status, ...}]) counting occurrences:\n" +
-      "    groupByField: (required) enum-like field to count values of\n" +
-      "Prefer Pattern A when data is already aggregated. Use Pattern B to count raw items.",
+      "Renders a vertical bar chart for comparing values across independent categories. Use for distributions, counts, or ranked comparisons. Prefer over PieChart when there are many categories or when the total doesn't sum to a meaningful whole.",
+    checks: [
+      // All-numeric flat object — pre-aggregated distribution
+      (node) =>
+        isPlainObject(node) &&
+        allValuesNumeric(node) &&
+        Object.keys(node).length >= 2 &&
+        Object.keys(node).length <= 20,
+      // Array of objects with an enum-like field — derive distribution by counting
+      (node) => isObjectArray(node) && node.length >= 1 && hasEnumField(node),
+    ],
   },
 
   {
     name: "PieChart",
     description:
-      "Renders a pie/donut chart for part-of-whole distributions. Use when slices add up to a meaningful total and there are ≤8 categories.",
-    propContract:
-      "Same two patterns as BarChart (labelField+valueField or groupByField).",
+      "Renders a pie / donut chart for part-of-whole distributions. Use when the slices add up to a meaningful total and there are ≤8 categories (e.g. tasks by status, orders by region). Prefer BarChart for many categories or non-proportional comparisons.",
+    checks: [
+      // All-numeric flat object — pre-aggregated distribution
+      (node) =>
+        isPlainObject(node) &&
+        allValuesNumeric(node) &&
+        Object.keys(node).length >= 2 &&
+        Object.keys(node).length <= 8,
+      // Array of objects with an enum-like field — derive distribution by counting
+      (node) => isObjectArray(node) && node.length >= 1 && hasEnumField(node),
+    ],
   },
 
   {
-    name: "LineChart",
-    description:
-      "Renders data as a line over time or a sequential axis. Use when one axis is a date, timestamp, or ordered index and the other is numeric.",
-    propContract:
-      "xField: (required) field containing the x-axis value (date, time, or label)\n" +
-      "yField: (required) field containing the numeric y-axis value",
-  },
-
-  {
-    name: "AreaChart",
-    description:
-      "Filled line chart for cumulative or stacked numeric trends over a sequential axis. Same data shape as LineChart.",
-    propContract:
-      "xField: (required) x-axis field (date, time, or label)\n" +
-      "yField: (required) numeric y-axis field",
-  },
-
-  {
-    name: "ScatterPlot",
-    description:
-      "Shows the correlation or clustering between two numeric fields. Use when you want to see how two measurements relate across items.",
-    propContract:
-      "xField: (required) numeric field for the x-axis\n" +
-      "yField: (required) numeric field for the y-axis\n" +
-      "labelField: (optional) field to annotate each point",
+    name: "DataTable",
+    description: "Renders a list of records as a tabular grid with column headers.",
+    checks: [
+      // Non-empty array of uniform objects — tabular data
+      (node) =>
+        isObjectArray(node) &&
+        node.length >= 1 &&
+        Object.keys(node[0]).length >= 2,
+    ],
   },
 
   {
     name: "KanbanBoard",
     description: "Renders items grouped into columns by a status or stage field.",
-    propContract:
-      "groupByField: (required) enum-like field whose values become column headers\n" +
-      "cardTitleField: (required) field shown as the primary card text\n" +
-      "cardSubtitleField: (optional) secondary line on each card\n" +
-      "cardTagFields: (optional) array of field names rendered as badge tags",
+    checks: [
+      // Non-empty array of objects with an enum-like field — workflow / status grouping
+      (node) => isObjectArray(node) && node.length >= 1 && hasEnumField(node),
+    ],
   },
 
   {
-    name: "Timeline",
+    name: "DetailCard",
     description:
-      "Chronological event feed. Use when data represents a sequence of events, activities, or history entries with timestamps.",
-    propContract:
-      "timeField: (required) field containing the timestamp or date string\n" +
-      "titleField: (required) field for the event headline\n" +
-      "descriptionField: (optional) field for body text below the headline\n" +
-      "tagField: (optional) field for a status/category badge",
+      "Renders a single object as a key-value card for inspecting one record in detail.",
+    checks: [
+      // Single rich object — detail view
+      (node) =>
+        isPlainObject(node) &&
+        Object.keys(node).length >= 3 &&
+        countScalars(node) >= 2,
+    ],
   },
 
   {
     name: "EmptyState",
     description: "Renders a placeholder message when there is nothing to display.",
-    propContract: "No fieldMapping required.",
+    checks: [
+      // Empty array — nothing to show
+      (node) => Array.isArray(node) && node.length === 0,
+    ],
   },
 
   {
     name: "JsonViewer",
-    description: "Renders raw JSON as a collapsible tree. Use as a last resort for ambiguous shapes.",
-    propContract: "No fieldMapping required.",
+    description:
+      "Renders raw JSON as a collapsible tree. Use as a last resort for ambiguous shapes.",
+    checks: [
+      // Fallback for plain objects that don't cleanly match anything else
+      (node) => isPlainObject(node),
+    ],
   },
+
+  // ConfirmationBanner is not listed here because it is never selected by the
+  // component matcher — it is assembled directly by the agent for mutation results.
 ];
 
 // ── Derived exports ───────────────────────────────────────────────────────────
@@ -171,9 +176,4 @@ export const COMPONENTS: ComponentDef[] = [
 /** Flat map of component name → description for LLM prompts. */
 export const COMPONENT_DESCRIPTIONS: Record<ComponentName, string> = Object.fromEntries(
   COMPONENTS.map((c) => [c.name, c.description])
-) as Record<ComponentName, string>;
-
-/** Flat map of component name → propContract string for the Director prompt. */
-export const COMPONENT_PROP_CONTRACTS: Record<ComponentName, string> = Object.fromEntries(
-  COMPONENTS.map((c) => [c.name, c.propContract])
 ) as Record<ComponentName, string>;

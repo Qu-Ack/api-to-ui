@@ -80,11 +80,6 @@ export class ToolRegistry {
     return this.entries.get(operationId);
   }
 
-  /** Returns the parsed 200-response JSON schema for an operation, if available. */
-  getResponseSchema(operationId: string): Record<string, unknown> | undefined {
-    return this.entries.get(operationId)?.endpoint.responseSchema;
-  }
-
   summary(): string {
     const lines = Array.from(this.entries.values()).map(
       ({ endpoint }) =>

@@ -8,12 +8,7 @@ export type ComponentName =
   | "PieChart"
   | "KanbanBoard"
   | "EmptyState"
-  | "JsonViewer"
-  | "LineChart"
-  | "AreaChart"
-  | "ScatterPlot"
-  | "MetricGrid"
-  | "Timeline";
+  | "JsonViewer";
 
 export type LayoutHint = "stack" | "grid-2col" | "sidebar-main";
 

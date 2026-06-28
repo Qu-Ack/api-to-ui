@@ -1,96 +1,100 @@
+import type OpenAI from "openai";
 import type {
   ActiveLayout,
+  CandidateMatch,
   LayoutSlotState,
   RenderInstruction,
   ResolvedMatch,
+  SlotAssignment,
   SlotDataState,
-  SlotRenderDecision,
 } from "../types.js";
+import { mapFields } from "./fieldMapper.js";
 import { assembleProps } from "./propAssembler.js";
 import { getOperationFromPath } from "./slotRefresher.js";
 import { INVALIDATION_MAP } from "../catalog/index.js";
 
 /**
- * Applies a list of SlotRenderDecisions (from the Director) to the current
- * ActiveLayout.
+ * Applies a list of SlotAssignments to the current ActiveLayout.
  *
- * Per decision:
- *   - real sourcePath → resolve the data node, assemble props, write render + dataState
- *   - "empty"         → set render: null, dataState: null (clear the slot)
+ * Per assignment:
+ * - real sourcePath → look up CandidateMatch for the node, run field mapper
+ *   and prop assembler separately (to capture the FieldMapping), write both
+ *   render and dataState into the slot
+ * - "empty"         → set render: null, dataState: null (clear the slot)
  *
- * Slots with no decision carry forward their current render and dataState unchanged.
+ * Slots with no assignment carry forward their current render and dataState unchanged.
  *
- * sourceArgsByOperationId: the original call args stored as objects — serialized
- * to JSON only at the executeToolCall boundary.
+ * sourceArgsByOperationId: args used in the original GET calls this turn,
+ * stored as objects (serialized to JSON only at the executeToolCall boundary).
  */
-export async function applySlotDecisions(
-  decisions: SlotRenderDecision[],
-  dataByOp: Map<string, unknown>,
+export async function applySlotAssignments(
+  assignments: SlotAssignment[],
+  candidates: CandidateMatch[],
   currentLayout: ActiveLayout,
+  userQuery: string,
+  openai: OpenAI,
   sourceArgsByOperationId: Map<string, Record<string, unknown>>
 ): Promise<ActiveLayout> {
-  const decisionMap = new Map<string, SlotRenderDecision>(
-    decisions.map((d) => [d.slotId, d])
+  const candidateByPath = new Map<string, CandidateMatch>(
+    candidates.map((c) => [c.sourcePath, c])
   );
 
-  const slotResults: LayoutSlotState[] = decisions.length === 0
-    ? currentLayout.slots
-    : await Promise.all(
-        currentLayout.slots.map(async (slot): Promise<LayoutSlotState> => {
-          const decision = decisionMap.get(slot.slotId);
-          if (!decision) return slot;
+  const assignmentMap = new Map<string, SlotAssignment>(
+    assignments.map((a) => [a.slotId, a])
+  );
 
-          if (decision.sourcePath === "empty") {
-            return { ...slot, render: null, dataState: null };
-          }
+  const slotResults: LayoutSlotState[] = await Promise.all(
+    currentLayout.slots.map(async (slot): Promise<LayoutSlotState> => {
+      const assignment = assignmentMap.get(slot.slotId);
 
-          // Resolve the data node at the sourcePath
-          const rootOp = getOperationFromPath(decision.sourcePath);
-          const rootData = dataByOp.get(rootOp);
-          if (rootData === undefined) {
-            console.warn(
-              `[slotTransformer] No data for "${rootOp}" (sourcePath: "${decision.sourcePath}") — clearing slot.`
-            );
-            return { ...slot, render: null, dataState: null };
-          }
+      // No assignment — carry forward unchanged (render + dataState both preserved)
+      if (!assignment) return slot;
 
-          const rest = decision.sourcePath.slice(rootOp.length).replace(/^\./, "");
-          const node = rest
-            ? rest.split(".").reduce<unknown>((cur, key) => {
-                if (cur !== null && typeof cur === "object" && !Array.isArray(cur)) {
-                  return (cur as Record<string, unknown>)[key];
-                }
-                return undefined;
-              }, rootData)
-            : rootData;
+      // Explicit clear
+      if (assignment.sourcePath === "empty") {
+        return { ...slot, render: null, dataState: null };
+      }
 
-          const match: ResolvedMatch = {
-            sourcePath: decision.sourcePath,
-            component: decision.component,
-            node,
-          };
+      const candidate = candidateByPath.get(assignment.sourcePath);
+      if (!candidate) {
+        console.warn(
+          `[slotTransformer] No candidate for sourcePath "${assignment.sourcePath}", clearing slot.`
+        );
+        return { ...slot, render: null, dataState: null };
+      }
 
-          const props = assembleProps(match, decision.fieldMapping);
+      const match: ResolvedMatch = {
+        sourcePath: assignment.sourcePath,
+        component: assignment.componentName,
+        node: candidate.node,
+      };
 
-          const dataState: SlotDataState = {
-            sourceEndpoint: rootOp,
-            sourceArgs: sourceArgsByOperationId.get(rootOp) ?? {},
-            sourcePath: decision.sourcePath,
-            resourceTags: INVALIDATION_MAP[rootOp] ?? [],
-            component: decision.component,
-            fieldMapping: decision.fieldMapping,
-          };
+      // Phase 1: field mapper (LLM, schema-only) — capture the FieldMapping
+      const fieldMapping = await mapFields(match, userQuery, openai);
+      // Phase 2: prop assembler (deterministic)
+      const props = assembleProps(match, fieldMapping);
 
-          const render: RenderInstruction = {
-            component: match.component,
-            slot: slot.slotId,
-            props,
-            sourceResources: dataState.resourceTags,
-          };
+      const rootOp = getOperationFromPath(assignment.sourcePath);
 
-          return { ...slot, render, dataState };
-        })
-      );
+      const dataState: SlotDataState = {
+        sourceEndpoint: rootOp,
+        sourceArgs: sourceArgsByOperationId.get(rootOp) ?? {},
+        sourcePath: assignment.sourcePath,
+        resourceTags: INVALIDATION_MAP[rootOp] ?? [],
+        component: assignment.componentName,
+        fieldMapping,
+      };
+
+      const render: RenderInstruction = {
+        component: match.component,
+        slot: slot.slotId,
+        props,
+        sourceResources: dataState.resourceTags,
+      };
+
+      return { ...slot, render, dataState };
+    })
+  );
 
   return {
     layoutId: currentLayout.layoutId,

@@ -33,23 +33,6 @@ function normalizeSchema(schema: unknown): Record<string, unknown> {
   return schema as Record<string, unknown>;
 }
 
-function extractResponseSchema(operation: OpenAPIV3.OperationObject): Record<string, unknown> | undefined {
-  const responses = operation.responses as Record<string, OpenAPIV3.ResponseObject> | undefined;
-  if (!responses) return undefined;
-
-  // Prefer 200, then 201, then the first available success code
-  const successCode = ["200", "201"].find((c) => responses[c]) ?? Object.keys(responses).find((c) => c.startsWith("2"));
-  if (!successCode) return undefined;
-
-  const response = responses[successCode] as OpenAPIV3.ResponseObject;
-  const jsonContent =
-    response?.content?.["application/json"] ||
-    (response?.content ? Object.values(response.content)[0] : undefined);
-
-  if (!jsonContent?.schema) return undefined;
-  return normalizeSchema(jsonContent.schema);
-}
-
 function extractRequestBodySchema(operation: OpenAPIV3.OperationObject): Record<string, unknown> | undefined {
   const requestBody = operation.requestBody as OpenAPIV3.RequestBodyObject | undefined;
   if (!requestBody?.content) return undefined;
@@ -93,7 +76,6 @@ export async function parseOpenAPISpec(specPath: string): Promise<EndpointDef[]>
       }));
 
       const requestBodySchema = extractRequestBodySchema(operation);
-      const responseSchema = extractResponseSchema(operation);
 
       endpoints.push({
         operationId,
@@ -103,7 +85,6 @@ export async function parseOpenAPISpec(specPath: string): Promise<EndpointDef[]>
         description: operation.description,
         parameters,
         requestBodySchema,
-        responseSchema,
         baseUrl,
       });
     }
