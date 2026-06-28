@@ -1,5 +1,5 @@
 import type { FieldMapping, ResolvedMatch } from "../types.js";
-import { isPlainObject, isObjectArray } from "./componentContracts.js";
+import { isPlainObject, isObjectArray } from "../catalog/helpers.js";
 
 // ── humanize ─────────────────────────────────────────────────────────────────
 
@@ -149,15 +149,16 @@ function assembleStatsList(
 }
 
 /**
- * Shared assembly for BarChart and PieChart. Both take the same props shape
- * ({ title?, items: { label, value }[] }); the React component encodes the
- * visual type, so no `type` prop is needed here.
+ * Shared assembly for BarChart and PieChart. Supports three data shapes:
+ * 1. Pre-aggregated flat numeric object: { Electronics: 299, Kitchen: 119 }
+ * 2. Pre-aggregated array with labelField + valueField: [{category, revenue}]
+ * 3. Raw item array with groupByField: count occurrences per group value
  */
 function assembleDistributionChart(
   node: unknown,
   mapping: FieldMapping
 ): Record<string, unknown> {
-  // Pre-aggregated flat numeric object — each key becomes a bar/slice
+  // Shape 1: pre-aggregated flat numeric object
   if (isPlainObject(node)) {
     const items = Object.entries(node).map(([k, v]) => ({
       label: humanize(k),
@@ -166,21 +167,103 @@ function assembleDistributionChart(
     return { title: mapping.derivedTitle, items };
   }
 
-  // Array of objects — count occurrences per groupByField value
-  if (isObjectArray(node) && mapping.groupByField) {
-    const counts = new Map<string, number>();
-    for (const item of node) {
-      const key = coerceToString(item[mapping.groupByField]);
-      counts.set(key, (counts.get(key) ?? 0) + 1);
+  if (isObjectArray(node)) {
+    // Shape 2: pre-aggregated array — explicit label + value fields
+    if (mapping.labelField && mapping.valueField) {
+      const items = (node as Record<string, unknown>[]).map((item) => ({
+        label: coerceToString(item[mapping.labelField!]),
+        value: coerceToNumber(item[mapping.valueField!]),
+      }));
+      return { title: mapping.derivedTitle, items };
     }
-    const items = [...counts.entries()].map(([label, value]) => ({
-      label: humanize(label),
-      value,
-    }));
-    return { title: mapping.derivedTitle, items };
+
+    // Shape 3: raw item array — count occurrences per groupByField value
+    if (mapping.groupByField) {
+      const counts = new Map<string, number>();
+      for (const item of node) {
+        const key = coerceToString(item[mapping.groupByField]);
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+      const items = [...counts.entries()].map(([label, value]) => ({
+        label: humanize(label),
+        value,
+      }));
+      return { title: mapping.derivedTitle, items };
+    }
   }
 
   return { items: [] };
+}
+
+function assembleLineOrAreaChart(
+  node: unknown,
+  mapping: FieldMapping
+): Record<string, unknown> {
+  const xField = mapping.xField;
+  const yField = mapping.yField;
+  if (!isObjectArray(node) || !xField || !yField) return { points: [] };
+  const points = node.map((item) => ({
+    x: coerceToString(item[xField]),
+    y: coerceToNumber(item[yField]),
+  }));
+  return {
+    title: mapping.derivedTitle,
+    points,
+    xLabel: humanize(xField),
+    yLabel: humanize(yField),
+  };
+}
+
+function assembleScatterPlot(
+  node: unknown,
+  mapping: FieldMapping
+): Record<string, unknown> {
+  const xField = mapping.xField;
+  const yField = mapping.yField;
+  if (!isObjectArray(node) || !xField || !yField) {
+    return { points: [], xLabel: "", yLabel: "" };
+  }
+  const points = node.map((item) => ({
+    x: coerceToNumber(item[xField]),
+    y: coerceToNumber(item[yField]),
+    label: mapping.labelField ? coerceToString(item[mapping.labelField]) : undefined,
+  }));
+  return {
+    title: mapping.derivedTitle,
+    points,
+    xLabel: humanize(xField),
+    yLabel: humanize(yField),
+  };
+}
+
+function assembleMetricGrid(
+  node: unknown,
+  sourcePath: string
+): Record<string, unknown> {
+  if (!isPlainObject(node)) return { metrics: [] };
+  const metrics = Object.entries(node).map(([k, v]) => ({
+    label: humanize(k),
+    value: coerceToString(v),
+  }));
+  return { title: humanize(lastPathSegment(sourcePath)), metrics };
+}
+
+function assembleTimeline(
+  node: unknown,
+  mapping: FieldMapping
+): Record<string, unknown> {
+  const timeField = mapping.timeField;
+  const titleField = mapping.titleField;
+  if (!isObjectArray(node) || !timeField || !titleField) return { events: [] };
+  const events = node.map((item) => ({
+    time: coerceToString(item[timeField]),
+    title: coerceToString(item[titleField]),
+    description: mapping.descriptionField
+      ? coerceToString(item[mapping.descriptionField])
+      : undefined,
+    tag: mapping.tagField ? coerceToString(item[mapping.tagField]) : undefined,
+  }));
+  return { title: mapping.derivedTitle, events };
 }
 
 function assembleNumberCard(
@@ -264,6 +347,8 @@ export function assembleProps(
       return assembleDetailCard(match.node, mapping);
     case "StatsList":
       return assembleStatsList(match.node, match.sourcePath, mapping);
+    case "MetricGrid":
+      return assembleMetricGrid(match.node, match.sourcePath);
     case "NumberCard":
       return assembleNumberCard(match.node, match.sourcePath, mapping);
     case "BarChart":
@@ -272,6 +357,14 @@ export function assembleProps(
       return assembleDistributionChart(match.node, mapping);
     case "KanbanBoard":
       return assembleKanbanBoard(match.node, mapping);
+    case "LineChart":
+      return assembleLineOrAreaChart(match.node, mapping);
+    case "AreaChart":
+      return assembleLineOrAreaChart(match.node, mapping);
+    case "ScatterPlot":
+      return assembleScatterPlot(match.node, mapping);
+    case "Timeline":
+      return assembleTimeline(match.node, mapping);
     case "EmptyState":
       return assembleEmptyState(match.node, mapping);
     case "JsonViewer":

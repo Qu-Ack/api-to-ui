@@ -18,6 +18,7 @@ export interface EndpointDef {
   description?: string;
   parameters: EndpointParam[];
   requestBodySchema?: Record<string, unknown>;
+  responseSchema?: Record<string, unknown>;  // captured from the OpenAPI 200 response
   baseUrl: string;
 }
 
@@ -33,7 +34,12 @@ export type ComponentName =
   | "PieChart"
   | "KanbanBoard"
   | "EmptyState"
-  | "JsonViewer";
+  | "JsonViewer"
+  | "LineChart"
+  | "AreaChart"
+  | "ScatterPlot"
+  | "MetricGrid"
+  | "Timeline";
 
 export type LayoutHint = "stack" | "grid-2col" | "sidebar-main";
 
@@ -102,24 +108,15 @@ export interface ActiveLayout {
 }
 
 /**
- * Output of the Slot Resolver (LLM call 1).
- * Identifies which slot to update and carries a focused render intent for
- * the Component Picker to act on.
+ * The single output type from the Director (replaces SlotResolution +
+ * SlotAssignment + the per-slot FieldMapping from the old fieldMapper).
+ * Produced in one LLM call that sees the full picture.
  */
-export interface SlotResolution {
-  slotId: string;    // target slot, e.g. "r1c1"
-  sourcePath: string; // which data node to use, or "empty" to clear
-  intent: string;    // focused description for component picker, e.g. "pie chart of todos by status"
-}
-
-/**
- * A fully resolved slot assignment — slot, data source, and chosen component.
- * Produced by the Component Picker (LLM call 2) from a SlotResolution.
- */
-export interface SlotAssignment {
+export interface SlotRenderDecision {
   slotId: string;
-  sourcePath: string;       // "empty" to clear the slot
-  componentName: ComponentName;
+  sourcePath: string;       // operationId, "operationId.subfield", or "empty"
+  component: ComponentName;
+  fieldMapping: FieldMapping;
 }
 
 /** ChatResult v2 — carries ActiveLayout instead of ComposedRender. */
@@ -129,30 +126,14 @@ export interface ActiveChatResult {
   mutatedResources: string[];
 }
 
-// ── Component Matcher types ───────────────────────────────────────────────────
-
-/** Declared once per component. The check() predicate is the structural contract. */
-export interface ComponentContract {
-  component: ComponentName;
-  check: (node: unknown) => boolean;
-}
-
-/** Output of the structural pass. All components whose contract this node satisfies. */
-export interface CandidateMatch {
-  sourcePath: string;
-  node: unknown;
-  candidates: ComponentName[];
-}
-
 /**
- * A data node with a resolved component — constructed by the Slot Transformer
- * from a SlotAssignment + the corresponding CandidateMatch node.
+ * A data node paired with a resolved component — constructed by the Slot
+ * Transformer from a SlotRenderDecision + the runtime data node at sourcePath.
  */
 export interface ResolvedMatch {
   sourcePath: string;
   component: ComponentName;
   node: unknown;
-  /** API resource names this match was derived from (annotated by the agent). */
   sourceResources?: string[];
 }
 
@@ -164,15 +145,30 @@ export interface ResolvedMatch {
  * Consumed by the prop assembler (phase 2) together with the raw node.
  */
 export interface FieldMapping {
-  // DataTable
-  visibleFields?: string[];              // which keys to include as columns
+  // DataTable / DetailCard
+  visibleFields?: string[];              // which keys to include as columns / fields
   columnLabels?: Record<string, string>; // display-name overrides per key
 
   // KanbanBoard
-  groupByField?: string;                 // field to group items into columns
+  groupByField?: string;                 // field to group items into columns (also: counting BarChart/PieChart)
   cardTitleField?: string;               // field for the card's primary label
   cardSubtitleField?: string;            // optional secondary line on each card
   cardTagFields?: string[];              // fields rendered as badge tags
+
+  // BarChart / PieChart — pre-aggregated arrays with explicit label + value columns
+  labelField?: string;                   // field whose value becomes the category label
+  valueField?: string;                   // field whose value becomes the bar/slice magnitude
+
+  // LineChart / AreaChart / ScatterPlot
+  xField?: string;                       // field mapped to the x-axis
+  yField?: string;                       // field mapped to the y-axis
+  // ScatterPlot reuses labelField (above) for optional point annotations
+
+  // Timeline
+  timeField?: string;                    // field containing the timestamp / date string
+  titleField?: string;                   // field for the event headline
+  descriptionField?: string;             // optional body text field
+  tagField?: string;                     // optional status/category badge field
 
   // shared
   derivedTitle?: string;                 // title derived from sourcePath (no data read)
