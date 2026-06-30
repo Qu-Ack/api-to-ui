@@ -176,15 +176,47 @@ function EmptySlot({ row, col }: { row: number; col: number }) {
   );
 }
 
+// ── Error slot ────────────────────────────────────────────────────────────────
+
+function ErrorSlot({
+  slotId,
+  errorMessage,
+  onRetry,
+}: {
+  slotId: string;
+  errorMessage: string;
+  onRetry: (slotId: string, errorMessage: string) => void;
+}) {
+  return (
+    <div style={slotStyles.error}>
+      <span style={slotStyles.errorIcon}>⚠</span>
+      <p style={slotStyles.errorText}>{errorMessage}</p>
+      <button
+        style={slotStyles.retryBtn}
+        onClick={() => onRetry(slotId, errorMessage)}
+        title="Re-run the component selection for this slot"
+      >
+        ↺ Retry
+      </button>
+    </div>
+  );
+}
+
 // ── Slot wrapper ──────────────────────────────────────────────────────────────
 
 function GridSlot({
   slot,
   isRefreshing,
+  onRetry,
 }: {
   slot: LayoutSlotState;
   isRefreshing: boolean;
+  onRetry: (slotId: string, errorMessage: string) => void;
 }) {
+  if (slot.renderError) {
+    return <ErrorSlot slotId={slot.slotId} errorMessage={slot.renderError} onRetry={onRetry} />;
+  }
+
   if (!slot.render) {
     return <EmptySlot row={slot.row} col={slot.col} />;
   }
@@ -209,11 +241,12 @@ function GridSlot({
 function Grid2x2Layout({
   layout,
   isRefreshing,
+  onRetry,
 }: {
   layout: ActiveLayout;
   isRefreshing: boolean;
+  onRetry: (slotId: string, errorMessage: string) => void;
 }) {
-  // Sort slots by row then col so they always render in order
   const sorted = [...layout.slots].sort((a, b) =>
     a.row !== b.row ? a.row - b.row : a.col - b.col
   );
@@ -221,7 +254,7 @@ function Grid2x2Layout({
   return (
     <div style={gridStyles.container}>
       {sorted.map((slot) => (
-        <GridSlot key={slot.slotId} slot={slot} isRefreshing={isRefreshing} />
+        <GridSlot key={slot.slotId} slot={slot} isRefreshing={isRefreshing} onRetry={onRetry} />
       ))}
     </div>
   );
@@ -232,9 +265,10 @@ function Grid2x2Layout({
 interface LayoutPanelProps {
   activeLayout: ActiveLayout | null;
   isRefreshing: boolean;
+  onRetrySlot: (slotId: string, errorMessage: string) => void;
 }
 
-export function LayoutPanel({ activeLayout, isRefreshing }: LayoutPanelProps) {
+export function LayoutPanel({ activeLayout, isRefreshing, onRetrySlot }: LayoutPanelProps) {
   if (!activeLayout) {
     return (
       <div style={panelStyles.empty}>
@@ -246,14 +280,11 @@ export function LayoutPanel({ activeLayout, isRefreshing }: LayoutPanelProps) {
     );
   }
 
-  // Switch on layoutId to support future layout types
-  const content = activeLayout.layoutId === "grid-2x2" ? (
-    <Grid2x2Layout layout={activeLayout} isRefreshing={isRefreshing} />
-  ) : (
-    <Grid2x2Layout layout={activeLayout} isRefreshing={isRefreshing} />
+  return (
+    <div style={panelStyles.panel}>
+      <Grid2x2Layout layout={activeLayout} isRefreshing={isRefreshing} onRetry={onRetrySlot} />
+    </div>
   );
-
-  return <div style={panelStyles.panel}>{content}</div>;
 }
 
 // ── Styles ────────────────────────────────────────────────────────────────────
@@ -308,6 +339,36 @@ const slotStyles: Record<string, React.CSSProperties> = {
     color: "#cbd5e1",
     letterSpacing: "0.1em",
     fontFamily: "monospace",
+  },
+  error: {
+    background: "#fff7f7",
+    border: "1px solid #fecaca",
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    padding: 20,
+    textAlign: "center",
+  },
+  errorIcon: { fontSize: 22, color: "#ef4444" },
+  errorText: {
+    fontSize: 11,
+    color: "#7f1d1d",
+    lineHeight: 1.5,
+    maxWidth: 240,
+    margin: 0,
+  },
+  retryBtn: {
+    marginTop: 4,
+    padding: "5px 14px",
+    fontSize: 12,
+    fontWeight: 600,
+    color: "#fff",
+    background: "#ef4444",
+    border: "none",
+    borderRadius: 6,
+    cursor: "pointer",
   },
   refreshOverlay: {
     position: "absolute",

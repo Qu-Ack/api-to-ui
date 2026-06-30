@@ -57,7 +57,11 @@ export interface LayoutSlotState {
   slotId: string;
   row: number;
   col: number;
+  colSpan?: number;
   render: RenderInstruction | null;
+  dataState?: unknown;
+  /** Set when prop assembly fails — slot shows an error UI with a retry button. */
+  renderError?: string;
 }
 
 export interface ActiveLayout {

@@ -96,8 +96,11 @@ export interface LayoutSlotState {
   slotId: string;  // e.g. "r1c1", "r2c2"
   row: number;     // 1-indexed grid row
   col: number;     // 1-indexed grid column
+  colSpan?: number;
   render: RenderInstruction | null;  // null = empty slot; visual half of slot state
   dataState: SlotDataState | null;   // null = empty slot; data half — enables fast-path refresh
+  /** Set when prop assembly fails — slot shows an error UI with a retry button. */
+  renderError?: string;
 }
 
 /** The live canvas — what the render panel currently shows. */

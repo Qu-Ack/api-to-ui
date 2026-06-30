@@ -1,6 +1,18 @@
 import type { FieldMapping, ResolvedMatch } from "../types.js";
 import { isPlainObject, isObjectArray } from "../catalog/helpers.js";
 
+/**
+ * Thrown by per-component assemblers when the data shape is incompatible with
+ * the component. Caught by slotTransformer, which sets `renderError` instead
+ * of silently returning empty props.
+ */
+export class AssemblyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AssemblyError";
+  }
+}
+
 // ── humanize ─────────────────────────────────────────────────────────────────
 
 /**
@@ -108,6 +120,11 @@ function assembleDetailCard(
   node: unknown,
   mapping: FieldMapping
 ): Record<string, unknown> {
+  if (Array.isArray(node)) {
+    throw new AssemblyError(
+      `DetailCard renders a single record, but received an array of ${(node as unknown[]).length} item(s). Use DataTable for lists.`
+    );
+  }
   if (!isPlainObject(node)) return { fields: [] };
 
   const allFields = Object.keys(node);
@@ -145,7 +162,14 @@ function assembleStatsList(
     };
   }
 
-  return { items: [] };
+  // Array received — StatsList can't render lists, throw so the slot shows an error
+  if (Array.isArray(node)) {
+    throw new AssemblyError(
+      `StatsList requires a flat object or single number, but received an array of ${(node as unknown[]).length} item(s). Use DataTable or BarChart for list data.`
+    );
+  }
+
+  throw new AssemblyError(`StatsList: unsupported data shape (${typeof node})`);
 }
 
 /**
@@ -240,7 +264,14 @@ function assembleMetricGrid(
   node: unknown,
   sourcePath: string
 ): Record<string, unknown> {
-  if (!isPlainObject(node)) return { metrics: [] };
+  if (Array.isArray(node)) {
+    throw new AssemblyError(
+      `MetricGrid requires a flat object of named metrics, but received an array of ${(node as unknown[]).length} item(s). Use DataTable or BarChart for list data.`
+    );
+  }
+  if (!isPlainObject(node)) {
+    throw new AssemblyError(`MetricGrid: unsupported data shape (${typeof node})`);
+  }
   const metrics = Object.entries(node).map(([k, v]) => ({
     label: humanize(k),
     value: coerceToString(v),

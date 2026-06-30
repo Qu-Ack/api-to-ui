@@ -38,7 +38,7 @@ async function main(): Promise<void> {
   }
 
   const registry = new ToolRegistry(endpoints);
-  const agent = new Agent(apiKey, registry);
+  const agent = new Agent({ apiKey, registry });
 
   console.log(`\nLoaded ${endpoints.length} endpoint(s):`);
   console.log(registry.summary());

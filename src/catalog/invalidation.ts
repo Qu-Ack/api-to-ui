@@ -38,4 +38,18 @@ export const INVALIDATION_MAP: Record<string, string[]> = {
   updateOrderStatus: ["orders", "analytics"],
 
   getAnalytics:      ["analytics"],
+
+  // ── SaaS Analytics API ───────────────────────────────────────────────────────
+  getBusinessSummary: ["analytics"],
+  getMrrHistory:      ["analytics"],
+  listAccounts:       ["accounts"],
+  getAccount:         ["accounts"],
+  getChurnAnalysis:   ["analytics", "accounts"],
+  listSupportTickets: ["support"],
+  getFeatureAdoption: ["analytics"],
+  getNpsResponses:    ["analytics"],
+  getSignupFunnel:    ["analytics"],
+  getRevenueByPlan:   ["analytics"],
+  getActiveUsers:     ["users"],
+  getErrorLog:        ["analytics"],
 };

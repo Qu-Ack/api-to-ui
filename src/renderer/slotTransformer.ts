@@ -6,7 +6,7 @@ import type {
   SlotDataState,
   SlotRenderDecision,
 } from "../types.js";
-import { assembleProps } from "./propAssembler.js";
+import { assembleProps, AssemblyError } from "./propAssembler.js";
 import { getOperationFromPath } from "./slotRefresher.js";
 import { INVALIDATION_MAP } from "../catalog/index.js";
 
@@ -70,7 +70,25 @@ export async function applySlotDecisions(
             node,
           };
 
-          const props = assembleProps(match, decision.fieldMapping);
+          let props: Record<string, unknown>;
+          try {
+            props = assembleProps(match, decision.fieldMapping);
+          } catch (err) {
+            const message = err instanceof AssemblyError
+              ? err.message
+              : `Assembly failed for ${decision.component}: ${(err as Error).message}`;
+            console.error(`[slotTransformer] AssemblyError on ${slot.slotId}:`, message);
+            // Keep dataState so the retry endpoint can re-run the Director for this slot
+            const dataState: SlotDataState = {
+              sourceEndpoint: rootOp,
+              sourceArgs: sourceArgsByOperationId.get(rootOp) ?? {},
+              sourcePath: decision.sourcePath,
+              resourceTags: INVALIDATION_MAP[rootOp] ?? [],
+              component: decision.component,
+              fieldMapping: decision.fieldMapping,
+            };
+            return { ...slot, render: null, renderError: message, dataState };
+          }
 
           const dataState: SlotDataState = {
             sourceEndpoint: rootOp,
@@ -88,7 +106,7 @@ export async function applySlotDecisions(
             sourceResources: dataState.resourceTags,
           };
 
-          return { ...slot, render, dataState };
+          return { ...slot, render, renderError: undefined, dataState };
         })
       );
 

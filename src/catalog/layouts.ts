@@ -18,6 +18,8 @@ export interface SlotDef {
   id: string;
   /** 1-indexed row position. */
   row: number;
+  /** Number of columns this slot spans (default 1). */
+  colSpan?: number;
   /** 1-indexed column position. */
   col: number;
   /** Human-readable label for LLM prompts and UI. */

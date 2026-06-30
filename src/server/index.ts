@@ -32,7 +32,7 @@ async function main() {
   console.log(`Loading API spec: ${specPath}`);
   const endpoints = await parseOpenAPISpec(specPath);
   const registry = new ToolRegistry(endpoints);
-  const agent = new Agent(apiKey, registry);
+  const agent = new Agent({ apiKey, registry });
 
   console.log(`Loaded ${endpoints.length} endpoint(s):`);
   console.log(registry.summary());
@@ -54,6 +54,21 @@ async function main() {
       res.json(result);
     } catch (err) {
       console.error("Agent error:", err);
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post("/api/retry-slot", async (req: Request, res: Response) => {
+    const { slotId, errorMessage } = req.body as { slotId?: string; errorMessage?: string };
+    if (!slotId || typeof slotId !== "string") {
+      res.status(400).json({ error: "slotId is required" });
+      return;
+    }
+    try {
+      const activeLayout = await agent.retrySlot(slotId, errorMessage ?? "unknown assembly error");
+      res.json({ activeLayout });
+    } catch (err) {
+      console.error("Retry slot error:", err);
       res.status(500).json({ error: (err as Error).message });
     }
   });

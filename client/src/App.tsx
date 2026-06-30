@@ -57,6 +57,20 @@ function AppInner() {
     setActiveLayout(null);
   }, []);
 
+  const handleRetrySlot = useCallback(async (slotId: string, errorMessage: string) => {
+    try {
+      const res = await fetch("/api/retry-slot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slotId, errorMessage }),
+      });
+      const data = await res.json() as { activeLayout?: ActiveLayout; error?: string };
+      if (data.activeLayout) setActiveLayout(data.activeLayout);
+    } catch {
+      // Retry request failed — leave the error slot as-is
+    }
+  }, []);
+
   return (
     <div style={styles.root}>
       <div style={styles.chatCol}>
@@ -72,7 +86,7 @@ function AppInner() {
           )}
         </div>
         <div style={styles.renderBody}>
-          <LayoutPanel activeLayout={activeLayout} isRefreshing={isRefreshing} />
+          <LayoutPanel activeLayout={activeLayout} isRefreshing={isRefreshing} onRetrySlot={handleRetrySlot} />
         </div>
       </div>
     </div>

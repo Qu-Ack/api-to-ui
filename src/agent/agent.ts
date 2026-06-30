@@ -1,5 +1,5 @@
 import OpenAI from "openai";
-import type { ActiveChatResult, ActiveLayout, LayoutSlotState, ToolResult } from "../types.js";
+import type { ActiveChatResult, ActiveLayout, LayoutId, LayoutSlotState, ToolResult } from "../types.js";
 import type { ToolRegistry } from "../registry/toolRegistry.js";
 import { executeToolCall } from "../executor/httpExecutor.js";
 import { runDirector } from "../renderer/director.js";
@@ -111,22 +111,58 @@ async function runInvalidationRefresh(
 
 // ── Agent ─────────────────────────────────────────────────────────────────────
 
+export interface AgentConfig {
+  apiKey: string;
+  registry: ToolRegistry;
+  /** LLM model to use. Defaults to "gpt-4o". */
+  model?: string;
+  /** Pre-loaded conversation history (from DB). Omit for a fresh session. */
+  history?: OpenAI.ChatCompletionMessageParam[];
+  /** Pre-loaded canvas state (from DB). Omit for a fresh session. */
+  activeLayout?: ActiveLayout;
+  /** Pre-loaded GET request log (from DB). Omit for a fresh session. */
+  layoutSourceRequests?: StoredGetRequest[];
+}
+
+export interface StatefulChatResult extends ActiveChatResult {
+  /** Full updated history — persist this to DB after each turn. */
+  updatedHistory: OpenAI.ChatCompletionMessageParam[];
+  /** Updated canvas layout — persist this to DB after each turn. */
+  updatedLayout: ActiveLayout;
+  /** Updated source requests — persist this to DB after each turn. */
+  updatedSourceRequests: StoredGetRequest[];
+}
+
 export class Agent {
   private openai: OpenAI;
   private registry: ToolRegistry;
-  private history: OpenAI.ChatCompletionMessageParam[] = [];
+  private model: string;
+  private history: OpenAI.ChatCompletionMessageParam[];
 
-  private activeLayout: ActiveLayout = buildEmptyLayout();
-  private layoutSourceRequests: StoredGetRequest[] = [];
+  private activeLayout: ActiveLayout;
+  private layoutSourceRequests: StoredGetRequest[];
   private lastUserMessage: string = "";
 
-  constructor(apiKey: string, registry: ToolRegistry) {
-    this.openai = new OpenAI({ apiKey });
-    this.registry = registry;
-    this.history.push({
-      role: "system",
-      content: buildSystemPrompt(registry, this.activeLayout),
-    });
+  constructor(config: AgentConfig) {
+    this.openai = new OpenAI({ apiKey: config.apiKey });
+    this.registry = config.registry;
+    this.model = config.model ?? "gpt-4o";
+    this.activeLayout = config.activeLayout ?? buildEmptyLayout();
+    this.layoutSourceRequests = config.layoutSourceRequests ?? [];
+
+    if (config.history && config.history.length > 0) {
+      // Use pre-loaded history, refreshing the system prompt at index 0
+      this.history = [...config.history];
+      this.history[0] = {
+        role: "system",
+        content: buildSystemPrompt(this.registry, this.activeLayout),
+      };
+    } else {
+      this.history = [{
+        role: "system",
+        content: buildSystemPrompt(this.registry, this.activeLayout),
+      }];
+    }
   }
 
   private refreshSystemPrompt(): void {
@@ -136,7 +172,7 @@ export class Agent {
     };
   }
 
-  async chat(userMessage: string): Promise<ActiveChatResult> {
+  async chat(userMessage: string): Promise<StatefulChatResult> {
     this.lastUserMessage = userMessage;
     this.refreshSystemPrompt();
     this.history.push({ role: "user", content: userMessage });
@@ -146,7 +182,7 @@ export class Agent {
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       const response = await this.openai.chat.completions.create({
-        model: "gpt-4o",
+        model: this.model,
         messages: this.history,
         tools: this.registry.getTools(),
         tool_choice: "auto",
@@ -243,13 +279,23 @@ export class Agent {
         }
       }
 
-      return { text, activeLayout: this.activeLayout, mutatedResources };
+      return {
+        text,
+        activeLayout: this.activeLayout,
+        mutatedResources,
+        updatedHistory: [...this.history],
+        updatedLayout: this.activeLayout,
+        updatedSourceRequests: [...this.layoutSourceRequests],
+      };
     }
 
     return {
       text: "I reached the maximum number of steps without a final answer. Please try a simpler query.",
       activeLayout: this.activeLayout,
       mutatedResources: [],
+      updatedHistory: [...this.history],
+      updatedLayout: this.activeLayout,
+      updatedSourceRequests: [...this.layoutSourceRequests],
     };
   }
 
@@ -325,6 +371,75 @@ export class Agent {
       }
     }
     return results;
+  }
+
+  /**
+   * Re-runs the Director for a single failed slot.
+   * Re-plays stored GET requests and asks the Director to pick a different component,
+   * passing the previous failure reason as corrective context.
+   */
+  async retrySlot(slotId: string, errorMessage: string): Promise<ActiveLayout> {
+    if (this.layoutSourceRequests.length === 0) return this.activeLayout;
+
+    const replayed = await this.replayGetRequests(this.layoutSourceRequests);
+    if (replayed.length === 0) return this.activeLayout;
+
+    const retryMessage = [
+      `[SYSTEM RETRY] Slot "${slotId}" failed to render because the previous component`,
+      `choice caused an assembly error: "${errorMessage}"`,
+      `Please choose a DIFFERENT, more appropriate component for slot "${slotId}" only.`,
+      `Leave all other slots unchanged.`,
+    ].join(" ");
+
+    this.activeLayout = await this.runDirectorPipeline(
+      replayed,
+      this.layoutSourceRequests,
+      retryMessage
+    );
+    this.refreshSystemPrompt();
+    return this.activeLayout;
+  }
+
+  /**
+   * Remap existing slot contents to a new layout by ordinal position (row-major order).
+   * Occupied slots are preserved in order; extras are dropped; new slots start empty.
+   */
+  switchLayout(layoutId: LayoutId): ActiveLayout {
+    if (layoutId === this.activeLayout.layoutId) return this.activeLayout;
+
+    const newDef = (LAYOUT_MAP as Record<string, import("../catalog/layouts.js").LayoutDef>)[layoutId];
+    if (!newDef) throw new Error(`Unknown layoutId: "${layoutId}"`);
+
+    const newSlots: LayoutSlotState[] = newDef.slots.map((s) => ({
+      slotId: s.id,
+      row: s.row,
+      col: s.col,
+      colSpan: s.colSpan,
+      render: null,
+      dataState: null,
+    }));
+
+    // Occupied slots sorted row-major — remap by ordinal position
+    const occupied = this.activeLayout.slots
+      .filter((s) => s.render !== null)
+      .sort((a, b) => a.row !== b.row ? a.row - b.row : a.col - b.col);
+
+    occupied.forEach((old, i) => {
+      if (i >= newSlots.length) return;
+      newSlots[i] = {
+        ...newSlots[i],
+        render: old.render ? { ...old.render, slot: newSlots[i].slotId } : null,
+        dataState: old.dataState,
+      };
+    });
+
+    this.activeLayout = {
+      layoutId,
+      slots: newSlots,
+      sourceResources: [...new Set(newSlots.flatMap((s) => s.render?.sourceResources ?? []))],
+    };
+    this.refreshSystemPrompt();
+    return this.activeLayout;
   }
 
   resetHistory(): void {
