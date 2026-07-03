@@ -81,6 +81,11 @@ export async function createNewVersion(
     .single();
 
   if (insertError || !row) {
+    // The row is the commit point that makes a version visible (listVersions/
+    // downloadVersion only look at this table) — if we can't record it, the
+    // blob we just uploaded is an orphan nothing will ever reference, so we
+    // clean it up rather than leaking it.
+    await supabase.storage.from(BUCKET).remove([storagePath]);
     throw new Error(`Failed to record toolset_versions row: ${insertError?.message ?? "unknown error"}`);
   }
 

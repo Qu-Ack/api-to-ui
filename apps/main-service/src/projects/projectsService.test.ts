@@ -21,10 +21,18 @@ vi.mock("../spec/loadSpec.js", () => ({
 }));
 
 /** Minimal fake mirroring the subset of the supabase-js query builder we use. */
-function makeFakeSupabase(overrides: { maxVersion?: number | null } = {}) {
+function makeFakeSupabase(
+  overrides: {
+    maxVersion?: number | null;
+    uploadShouldFail?: boolean;
+    insertVersionShouldFail?: boolean;
+  } = {}
+) {
   const insertedProjects: unknown[] = [];
   const insertedVersions: unknown[] = [];
   const uploaded: { path: string; bytes: unknown }[] = [];
+  const removed: string[][] = [];
+  const projectUpdates: Record<string, unknown>[] = [];
 
   const projectRow = { id: "proj-1", user_id: "user-1", name: "My API", status: "pending" };
 
@@ -37,9 +45,12 @@ function makeFakeSupabase(overrides: { maxVersion?: number | null } = {}) {
         }),
       };
     }),
-    update: vi.fn(() => ({
-      eq: vi.fn().mockResolvedValue({ data: null, error: null }),
-    })),
+    update: vi.fn((patch: Record<string, unknown>) => {
+      projectUpdates.push(patch);
+      return {
+        eq: vi.fn().mockResolvedValue({ data: null, error: null }),
+      };
+    }),
     select: vi.fn(() => ({
       eq: vi.fn(() => ({
         single: async () => ({ data: projectRow, error: null }),
@@ -64,7 +75,10 @@ function makeFakeSupabase(overrides: { maxVersion?: number | null } = {}) {
       insertedVersions.push(row);
       return {
         select: () => ({
-          single: async () => ({ data: { id: "ver-1", ...row }, error: null }),
+          single: async () =>
+            overrides.insertVersionShouldFail
+              ? { data: null, error: { message: "duplicate key value violates unique constraint" } }
+              : { data: { id: "ver-1", ...row }, error: null },
         }),
       };
     }),
@@ -83,8 +97,15 @@ function makeFakeSupabase(overrides: { maxVersion?: number | null } = {}) {
 
   const storageBucket = {
     upload: vi.fn(async (path: string, bytes: unknown) => {
+      if (overrides.uploadShouldFail) {
+        return { data: null, error: { message: "storage quota exceeded" } };
+      }
       uploaded.push({ path, bytes });
       return { data: { path }, error: null };
+    }),
+    remove: vi.fn(async (paths: string[]) => {
+      removed.push(paths);
+      return { data: null, error: null };
     }),
     download: vi.fn(async () => ({
       data: new Blob([new Uint8Array([1, 2, 3])]),
@@ -101,7 +122,18 @@ function makeFakeSupabase(overrides: { maxVersion?: number | null } = {}) {
     storage: { from: vi.fn(() => storageBucket) },
   };
 
-  return { client, projectsTable, versionsTable, versionsListTable, storageBucket, insertedProjects, insertedVersions, uploaded };
+  return {
+    client,
+    projectsTable,
+    versionsTable,
+    versionsListTable,
+    storageBucket,
+    insertedProjects,
+    insertedVersions,
+    uploaded,
+    removed,
+    projectUpdates,
+  };
 }
 
 describe("createProjectWithFirstVersion", () => {
@@ -122,6 +154,41 @@ describe("createProjectWithFirstVersion", () => {
 
     const decoded = decodeToolSetArtifact(uploaded[0].bytes as Uint8Array);
     expect(decoded.tools.map((t) => t.name)).toEqual(["listWidgets"]);
+  });
+
+  it("marks the project status as error with the failure message when the blob upload fails", async () => {
+    const { client, projectUpdates } = makeFakeSupabase({ uploadShouldFail: true });
+
+    await expect(
+      createProjectWithFirstVersion(client as never, "user-1", {
+        name: "My API",
+        specSource: { type: "url", url: "https://example.com/openapi.yaml" },
+        model: { provider: "openai", modelId: "gpt-4o" },
+      })
+    ).rejects.toThrow(/storage quota exceeded/);
+
+    expect(projectUpdates).toContainEqual(
+      expect.objectContaining({ status: "error", error_message: expect.stringContaining("storage quota exceeded") })
+    );
+  });
+
+  it("marks the project status as error with the failure message when the toolset_versions insert fails", async () => {
+    const { client, projectUpdates } = makeFakeSupabase({ insertVersionShouldFail: true });
+
+    await expect(
+      createProjectWithFirstVersion(client as never, "user-1", {
+        name: "My API",
+        specSource: { type: "url", url: "https://example.com/openapi.yaml" },
+        model: { provider: "openai", modelId: "gpt-4o" },
+      })
+    ).rejects.toThrow(/duplicate key value violates unique constraint/);
+
+    expect(projectUpdates).toContainEqual(
+      expect.objectContaining({
+        status: "error",
+        error_message: expect.stringContaining("duplicate key value violates unique constraint"),
+      })
+    );
   });
 });
 
@@ -148,6 +215,20 @@ describe("createNewVersion", () => {
 
     expect(result.version).toBe(1);
     expect(uploaded[0].path).toBe("user-1/proj-1/v1.msgpack");
+  });
+
+  it("deletes the uploaded blob if the toolset_versions insert fails", async () => {
+    const { client, uploaded, removed } = makeFakeSupabase({ insertVersionShouldFail: true });
+
+    await expect(
+      createNewVersion(client as never, "user-1", "proj-1", {
+        specSource: { type: "url", url: "https://example.com/openapi.yaml" },
+        model: { provider: "openai", modelId: "gpt-4o" },
+      })
+    ).rejects.toThrow(/Failed to record toolset_versions row/);
+
+    expect(uploaded).toHaveLength(1);
+    expect(removed).toContainEqual([uploaded[0].path]);
   });
 });
 
