@@ -1,4 +1,10 @@
 node_modules/
 dist/
+build/
 .env
-*.js.map
+.env.local
+*.log
+.DS_Store
+coverage/
+.turbo/
+.next/
