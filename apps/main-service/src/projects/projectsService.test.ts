@@ -1,0 +1,175 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { decodeToolSetArtifact } from "@api-to-ui/shared";
+import {
+  createProjectWithFirstVersion,
+  createNewVersion,
+  downloadVersion,
+  listVersions,
+} from "./projectsService.js";
+
+vi.mock("../spec/loadSpec.js", () => ({
+  loadEndpointsFromSpecSource: vi.fn().mockResolvedValue([
+    {
+      operationId: "listWidgets",
+      method: "GET",
+      path: "/widgets",
+      summary: "List widgets",
+      parameters: [],
+      baseUrl: "https://example.com",
+    },
+  ]),
+}));
+
+/** Minimal fake mirroring the subset of the supabase-js query builder we use. */
+function makeFakeSupabase(overrides: { maxVersion?: number | null } = {}) {
+  const insertedProjects: unknown[] = [];
+  const insertedVersions: unknown[] = [];
+  const uploaded: { path: string; bytes: unknown }[] = [];
+
+  const projectRow = { id: "proj-1", user_id: "user-1", name: "My API", status: "pending" };
+
+  const projectsTable = {
+    insert: vi.fn((row: unknown) => {
+      insertedProjects.push(row);
+      return {
+        select: () => ({
+          single: async () => ({ data: { ...projectRow, ...(row as object) }, error: null }),
+        }),
+      };
+    }),
+    update: vi.fn(() => ({
+      eq: vi.fn().mockResolvedValue({ data: null, error: null }),
+    })),
+    select: vi.fn(() => ({
+      eq: vi.fn(() => ({
+        single: async () => ({ data: projectRow, error: null }),
+      })),
+    })),
+  };
+
+  const versionsTable = {
+    select: vi.fn(() => ({
+      eq: vi.fn(() => ({
+        order: vi.fn(() => ({
+          limit: vi.fn(() => ({
+            maybeSingle: async () => ({
+              data: overrides.maxVersion != null ? { version: overrides.maxVersion } : null,
+              error: null,
+            }),
+          })),
+        })),
+      })),
+    })),
+    insert: vi.fn((row: { version: number }) => {
+      insertedVersions.push(row);
+      return {
+        select: () => ({
+          single: async () => ({ data: { id: "ver-1", ...row }, error: null }),
+        }),
+      };
+    }),
+  };
+
+  const versionsListTable = {
+    select: vi.fn(() => ({
+      eq: vi.fn(() => ({
+        order: vi.fn(async () => ({
+          data: [{ id: "ver-1", version: 1, storage_path: "user-1/proj-1/v1.msgpack" }],
+          error: null,
+        })),
+      })),
+    })),
+  };
+
+  const storageBucket = {
+    upload: vi.fn(async (path: string, bytes: unknown) => {
+      uploaded.push({ path, bytes });
+      return { data: { path }, error: null };
+    }),
+    download: vi.fn(async () => ({
+      data: new Blob([new Uint8Array([1, 2, 3])]),
+      error: null,
+    })),
+  };
+
+  const client = {
+    from: vi.fn((table: string) => {
+      if (table === "projects") return projectsTable;
+      if (table === "toolset_versions") return versionsTable;
+      throw new Error(`unexpected table ${table}`);
+    }),
+    storage: { from: vi.fn(() => storageBucket) },
+  };
+
+  return { client, projectsTable, versionsTable, versionsListTable, storageBucket, insertedProjects, insertedVersions, uploaded };
+}
+
+describe("createProjectWithFirstVersion", () => {
+  it("inserts a project row, builds+uploads version 1, and inserts a toolset_versions row", async () => {
+    const { client, uploaded, insertedVersions } = makeFakeSupabase();
+
+    const result = await createProjectWithFirstVersion(client as never, "user-1", {
+      name: "My API",
+      specSource: { type: "url", url: "https://example.com/openapi.yaml" },
+      model: { provider: "openai", modelId: "gpt-4o" },
+    });
+
+    expect(result.project.name).toBe("My API");
+    expect(result.version.version).toBe(1);
+    expect(uploaded).toHaveLength(1);
+    expect(uploaded[0].path).toBe("user-1/proj-1/v1.msgpack");
+    expect(insertedVersions[0]).toMatchObject({ project_id: "proj-1", version: 1, endpoint_count: 1 });
+
+    const decoded = decodeToolSetArtifact(uploaded[0].bytes as Uint8Array);
+    expect(decoded.tools.map((t) => t.name)).toEqual(["listWidgets"]);
+  });
+});
+
+describe("createNewVersion", () => {
+  it("increments the version number based on the current max", async () => {
+    const { client, uploaded } = makeFakeSupabase({ maxVersion: 3 });
+
+    const result = await createNewVersion(client as never, "user-1", "proj-1", {
+      specSource: { type: "url", url: "https://example.com/openapi.yaml" },
+      model: { provider: "openai", modelId: "gpt-4o" },
+    });
+
+    expect(result.version).toBe(4);
+    expect(uploaded[0].path).toBe("user-1/proj-1/v4.msgpack");
+  });
+
+  it("starts at version 1 when no prior versions exist", async () => {
+    const { client, uploaded } = makeFakeSupabase({ maxVersion: null });
+
+    const result = await createNewVersion(client as never, "user-1", "proj-1", {
+      specSource: { type: "url", url: "https://example.com/openapi.yaml" },
+      model: { provider: "openai", modelId: "gpt-4o" },
+    });
+
+    expect(result.version).toBe(1);
+    expect(uploaded[0].path).toBe("user-1/proj-1/v1.msgpack");
+  });
+});
+
+describe("listVersions / downloadVersion", () => {
+  let fake: ReturnType<typeof makeFakeSupabase>;
+
+  beforeEach(() => {
+    fake = makeFakeSupabase();
+    fake.client.from = vi.fn((table: string) => {
+      if (table === "toolset_versions") return fake.versionsListTable;
+      throw new Error(`unexpected table ${table}`);
+    }) as never;
+  });
+
+  it("lists versions ordered by version desc", async () => {
+    const versions = await listVersions(fake.client as never, "proj-1");
+    expect(versions).toEqual([{ id: "ver-1", version: 1, storage_path: "user-1/proj-1/v1.msgpack" }]);
+  });
+
+  it("downloads the bytes for a given version's storage path", async () => {
+    const bytes = await downloadVersion(fake.client as never, "user-1/proj-1/v1.msgpack");
+    expect(bytes).toBeInstanceOf(Uint8Array);
+    expect(Array.from(bytes)).toEqual([1, 2, 3]);
+  });
+});
