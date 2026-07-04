@@ -1,0 +1,182 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ToolSet } from "ai";
+import type { ToolSetArtifact } from "../types.js";
+import type { LLMProvider } from "./LLMProvider.js";
+import type { AgentRequest } from "./types.js";
+import type { VercelAiSdkStreamPart } from "./VercelAiSdkEventStreamAdapter.js";
+
+const streamTextMock = vi.fn();
+
+vi.mock("ai", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("ai")>();
+  return {
+    ...actual,
+    streamText: (...args: unknown[]) => streamTextMock(...args),
+  };
+});
+
+import { VercelAiSdkAgentBackend } from "./VercelAiSdkAgentBackend.js";
+import { VercelAiSdkEventStreamAdapter } from "./VercelAiSdkEventStreamAdapter.js";
+
+function makeArtifact(overrides: Partial<ToolSetArtifact["model"]> = {}): ToolSetArtifact {
+  return {
+    formatVersion: 1,
+    projectId: "proj_1",
+    version: 1,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    model: { provider: "openai", modelId: "gpt-4o", temperature: 0.3, ...overrides },
+    tools: [],
+  };
+}
+
+function makeRequest(overrides: Partial<AgentRequest> = {}): AgentRequest {
+  return {
+    sessionId: "session_1",
+    chatHistory: [],
+    screenContext: undefined,
+    userQuery: "what's on my todo list?",
+    ...overrides,
+  };
+}
+
+function fakeProvider(id: string): LLMProvider {
+  return {
+    id,
+    resolveModel: vi.fn().mockReturnValue({ modelId: "resolved-model" }),
+  };
+}
+
+async function* fakeFullStream(parts: VercelAiSdkStreamPart[]): AsyncGenerator<VercelAiSdkStreamPart> {
+  for (const part of parts) yield part;
+}
+
+async function collect<T>(iterable: AsyncIterable<T>): Promise<T[]> {
+  const out: T[] = [];
+  for await (const item of iterable) out.push(item);
+  return out;
+}
+
+describe("VercelAiSdkAgentBackend", () => {
+  beforeEach(() => {
+    streamTextMock.mockReset();
+  });
+
+  it("yields a start event first", async () => {
+    streamTextMock.mockReturnValue({ fullStream: fakeFullStream([]) });
+    const provider = fakeProvider("openai");
+    const backend = new VercelAiSdkAgentBackend(
+      makeArtifact(),
+      {} as ToolSet,
+      new VercelAiSdkEventStreamAdapter(),
+      [provider]
+    );
+
+    const events = await collect(backend.execute(makeRequest({ sessionId: "abc" }), new AbortController().signal));
+
+    expect(events[0]).toEqual({ type: "start", sessionId: "abc" });
+  });
+
+  it("yields an error event when no provider matches artifact.model.provider", async () => {
+    const backend = new VercelAiSdkAgentBackend(
+      makeArtifact({ provider: "anthropic" }),
+      {} as ToolSet,
+      new VercelAiSdkEventStreamAdapter(),
+      [fakeProvider("openai")]
+    );
+
+    const events = await collect(backend.execute(makeRequest(), new AbortController().signal));
+
+    expect(events).toEqual([
+      { type: "start", sessionId: "session_1" },
+      { type: "error", message: expect.stringContaining("anthropic") },
+    ]);
+    expect(streamTextMock).not.toHaveBeenCalled();
+  });
+
+  it("resolves the model through the matching provider and calls streamText with the built prompt, tools, temperature, stopWhen and abortSignal", async () => {
+    streamTextMock.mockReturnValue({ fullStream: fakeFullStream([]) });
+    const provider = fakeProvider("openai");
+    const toolSet = { getTodos: {} } as unknown as ToolSet;
+    const backend = new VercelAiSdkAgentBackend(
+      makeArtifact({ temperature: 0.5 }),
+      toolSet,
+      new VercelAiSdkEventStreamAdapter(),
+      [provider]
+    );
+    const signal = new AbortController().signal;
+
+    await collect(backend.execute(makeRequest({ userQuery: "list todos" }), signal));
+
+    expect(provider.resolveModel).toHaveBeenCalledWith("gpt-4o");
+    expect(streamTextMock).toHaveBeenCalledTimes(1);
+    const callArgs = streamTextMock.mock.calls[0][0];
+    expect(callArgs.model).toEqual({ modelId: "resolved-model" });
+    expect(callArgs.tools).toBe(toolSet);
+    expect(callArgs.temperature).toBe(0.5);
+    expect(callArgs.abortSignal).toBe(signal);
+    expect(callArgs.messages).toEqual([{ role: "user", content: "list todos" }]);
+    expect(typeof callArgs.stopWhen).toBe("function");
+  });
+
+  it("adapts fullStream parts into AgentEvents via the provided adapter", async () => {
+    streamTextMock.mockReturnValue({
+      fullStream: fakeFullStream([
+        { type: "text-start", id: "t1" },
+        { type: "text-delta", id: "t1", text: "hi" },
+        { type: "text-end", id: "t1" },
+        { type: "finish", finishReason: "stop", rawFinishReason: "stop", totalUsage: {} as never },
+      ]),
+    });
+    const backend = new VercelAiSdkAgentBackend(makeArtifact(), {} as ToolSet, new VercelAiSdkEventStreamAdapter(), [
+      fakeProvider("openai"),
+    ]);
+
+    const events = await collect(backend.execute(makeRequest(), new AbortController().signal));
+
+    expect(events).toEqual([
+      { type: "start", sessionId: "session_1" },
+      { type: "text-start", id: "t1" },
+      { type: "text-delta", id: "t1", delta: "hi" },
+      { type: "text-end", id: "t1" },
+      { type: "finish", reason: "stop" },
+    ]);
+  });
+
+  it("yields an error event instead of throwing when streamText/model resolution fails", async () => {
+    const provider: LLMProvider = {
+      id: "openai",
+      resolveModel: vi.fn().mockImplementation(() => {
+        throw new Error("boom");
+      }),
+    };
+    const backend = new VercelAiSdkAgentBackend(makeArtifact(), {} as ToolSet, new VercelAiSdkEventStreamAdapter(), [
+      provider,
+    ]);
+
+    const events = await collect(backend.execute(makeRequest(), new AbortController().signal));
+
+    expect(events).toEqual([
+      { type: "start", sessionId: "session_1" },
+      { type: "error", message: "boom" },
+    ]);
+  });
+
+  it("yields an error event instead of throwing when the fullStream iterator throws", async () => {
+    async function* throwingStream(): AsyncGenerator<VercelAiSdkStreamPart> {
+      yield { type: "text-start", id: "t1" };
+      throw new Error("network exploded");
+    }
+    streamTextMock.mockReturnValue({ fullStream: throwingStream() });
+    const backend = new VercelAiSdkAgentBackend(makeArtifact(), {} as ToolSet, new VercelAiSdkEventStreamAdapter(), [
+      fakeProvider("openai"),
+    ]);
+
+    const events = await collect(backend.execute(makeRequest(), new AbortController().signal));
+
+    expect(events).toEqual([
+      { type: "start", sessionId: "session_1" },
+      { type: "text-start", id: "t1" },
+      { type: "error", message: "network exploded" },
+    ]);
+  });
+});
