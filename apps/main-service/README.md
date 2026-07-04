@@ -34,18 +34,47 @@ management, and converting an OpenAPI spec into a versioned, per-user
   legacy Clerk-keyed `workspaces` table, which is left untouched) and
   `toolset_versions` tables track ownership and version metadata. Artifacts
   live in the private `toolsets` Storage bucket at
-  `{user_id}/{project_id}/v{version}.msgpack`. All DB and Storage operations
-  use a **user-scoped Supabase client** (the caller's own JWT, never the
-  service-role key), so Postgres/Storage RLS — not application code — is what
-  actually enforces "only accessible by the user who created it."
+  `{user_id}/{project_id}/v{version}.msgpack`. All user-facing DB and Storage
+  operations use a **user-scoped Supabase client** (the caller's own JWT,
+  never the service-role key), so Postgres/Storage RLS — not application
+  code — is what actually enforces "only accessible by the user who created
+  it."
+- **Project API keys**: `project_api_keys` (new) stores a salted hash + short
+  prefix per key, scoped to one project. The service-role client (used
+  nowhere else in this codebase) verifies incoming agent API keys against
+  this table and mints signed Storage URLs on the agent's behalf — see
+  "Agent credentialing" below.
 
 ## API
+
+User-facing (Supabase JWT via `Authorization: Bearer`, RLS-scoped):
 
 - `GET /auth/me` — the caller's own `profiles` row.
 - `POST /projects` — `{ name, specSource: { type: 'url'|'inline', ... }, model }` → creates a project + version 1.
 - `POST /projects/:id/versions` — regenerate a new version.
 - `GET /projects/:id/versions` — list versions (RLS-scoped).
 - `GET /projects/:id/versions/:version/download` — raw artifact bytes.
+- `POST /projects/:id/api-keys` — mints a new project-scoped API key (raw key
+  returned once; only its hash is stored). See "Agent credentialing" below.
+
+Agent-facing (project-scoped API key via `Authorization: Bearer`, **not** a
+user session — mounted before `requireAuth()` so no Supabase JWT is needed):
+
+- `GET /agent/toolset-url` — verifies the API key, resolves its owning
+  project, and returns a short-lived signed URL for that project's current
+  (or `?version=`-pinned) `ToolSetArtifact`.
+
+### Agent credentialing
+
+A deployed `apps/agent-backend-template` instance never holds a Supabase
+credential of any kind. Instead it presents a project-scoped API key (minted
+via `POST /projects/:id/api-keys`) to `GET /agent/toolset-url`; this service
+verifies the key against `project_api_keys` (hashed, via a service-role
+client — the only place this codebase uses the service-role key) and mints a
+signed URL scoped to exactly one Storage object. The agent backend downloads
+the artifact directly from Storage/CDN, not through this service. Revoking a
+deployment is just revoking its API key row; it never had a live Supabase
+identity to revoke.
 
 ## Development
 
