@@ -107,7 +107,11 @@ export class RestAgentServer implements AgentServer {
 
     try {
       for await (const event of this.agentBackend.execute(agentRequest, controller.signal)) {
-        res.write(`data: ${JSON.stringify(event)}\n\n`);
+        // Not an XSS sink: Content-Type is text/event-stream (set above), never
+        // text/html, so this is never parsed/rendered as HTML by a browser.
+        // The payload is JSON.stringify'd (already escaped for its own format)
+        // and framed as a standard SSE `data: ...\n\n` line, not raw HTML.
+        res.write(`data: ${JSON.stringify(event)}\n\n`); // nosemgrep: javascript.express.security.audit.xss.direct-response-write.direct-response-write
       }
     } finally {
       res.end();
