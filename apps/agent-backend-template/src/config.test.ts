@@ -52,6 +52,6 @@ describe("loadConfig", () => {
     Object.assign(process.env, REQUIRED_ENV);
     delete process.env[missingKey];
 
-    expect(() => loadConfig()).toThrow(new RegExp(missingKey));
+    expect(() => loadConfig()).toThrow(missingKey);
   });
 });
