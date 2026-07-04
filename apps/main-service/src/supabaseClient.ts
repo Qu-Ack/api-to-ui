@@ -24,3 +24,24 @@ export function createUserScopedClient(accessToken: string): SupabaseClient {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 }
+
+/**
+ * Bypasses RLS entirely — only used for the two narrow paths that have no
+ * Supabase user session to hook `auth.uid()` off of:
+ *   1. Verifying a project API key's hash against `project_api_keys` (the
+ *      caller is a deployed agent backend, not a logged-in user).
+ *   2. Minting a signed URL for that project's toolset artifact once the key
+ *      has verified.
+ * Every query made with this client MUST manually scope by the resolved
+ * `project_id` in application code — nothing else enforces isolation here.
+ * This key must never leave main-service (never sent to a client, never
+ * embedded in a deployed agent-backend-template artifact).
+ */
+export function createServiceRoleClient(): SupabaseClient {
+  const url = requiredEnv("SUPABASE_URL");
+  const serviceRoleKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY");
+
+  return createClient(url, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}

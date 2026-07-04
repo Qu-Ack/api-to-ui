@@ -3,6 +3,8 @@ import express from "express";
 import { requireAuth } from "./middleware/requireAuth.js";
 import { createAuthRouter } from "./routes/auth.js";
 import { createProjectsRouter } from "./routes/projects.js";
+import { createApiKeysRouter } from "./routes/apiKeys.js";
+import { createAgentAccessRouter } from "./routes/agentAccess.js";
 
 export function createApp() {
   const app = express();
@@ -10,9 +12,15 @@ export function createApp() {
 
   app.get("/healthz", (_req, res) => res.status(200).json({ ok: true }));
 
+  // Deployed-agent-backend-facing routes: authenticated via a project-scoped
+  // API key (requireProjectApiKey), never a user's Supabase JWT. Mounted
+  // before requireAuth() so they never require a user session.
+  app.use(createAgentAccessRouter());
+
   app.use(requireAuth());
   app.use(createAuthRouter());
   app.use(createProjectsRouter());
+  app.use(createApiKeysRouter());
 
   return app;
 }
