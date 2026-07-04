@@ -22,7 +22,7 @@ export interface AgentRequest {
 
 /**
  * Our own SSE-ready event protocol. Deliberately not coupled to any
- * particular model SDK's stream part types — an EventStreamAdapter is
+ * particular model SDK's stream part types — an EventAdapter is
  * responsible for translating an SDK's native stream into these.
  */
 export type AgentEvent =

@@ -1,5 +1,5 @@
 import type { TextStreamPart, ToolSet } from "ai";
-import type { EventStreamAdapter } from "./eventStreamAdapter.js";
+import type { EventAdapter } from "./EventAdapter.js";
 import type { AgentEvent } from "./types.js";
 
 /**
@@ -20,7 +20,7 @@ function stringifyError(error: unknown): string {
  * intentionally dropped rather than surfaced — callers only ever see the
  * AgentEvent union, never an SDK-specific type.
  */
-export class VercelAiSdkEventStreamAdapter implements EventStreamAdapter<VercelAiSdkStreamPart> {
+export class VercelAiSdkEventStreamAdapter implements EventAdapter<VercelAiSdkStreamPart, AgentEvent> {
   adapt(part: VercelAiSdkStreamPart): AgentEvent[] {
     switch (part.type) {
       case "text-start":
