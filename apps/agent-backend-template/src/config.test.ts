@@ -4,6 +4,7 @@ import { loadConfig } from "./config.js";
 const REQUIRED_ENV = {
   MAIN_SERVICE_URL: "https://main.example.com",
   MAIN_SERVICE_API_KEY: "sk_test123",
+  OPENAI_API_KEY: "sk-openai-test",
 };
 
 const ENV_KEYS = [...Object.keys(REQUIRED_ENV), "TOOLSET_VERSION", "PORT"];
@@ -34,6 +35,7 @@ describe("loadConfig", () => {
     expect(config).toEqual({
       mainServiceUrl: "https://main.example.com",
       mainServiceApiKey: "sk_test123",
+      openaiApiKey: "sk-openai-test",
       toolsetVersion: undefined,
       port: 3000,
     });

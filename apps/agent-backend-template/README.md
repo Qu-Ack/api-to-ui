@@ -6,15 +6,40 @@ a customized copy of this to a user's own project is a separate, later task.
 
 ## Design
 
-The eventual agent backend is a state machine: pass an input state, get an
-output state back. This task builds the scaffolding that state machine will
-run inside, without building the state machine's actual logic yet:
+The agent backend is a state machine: pass an input state (an `AgentRequest`),
+get an output state back (a stream of `AgentEvent`s). Out of scope for this
+task: the Director pipeline, the component catalog/layout system, the
+pipeline that generates/ships this template to users, and frontend code.
 
-- **`AgentServer`** (`src/server/`) — the transport-layer interface. One
-  implementation today, `RestAgentServer`, which fetches this deployment's
-  `ToolSetArtifact` once at boot and exposes `GET /health` to confirm it
-  loaded correctly (reporting the loaded tool names). No chat endpoints or
-  agent loop yet — those are out of scope for this task.
+- **`AgentServer`** (`src/server/`) — the transport-layer interface.
+  `RestAgentServer` fetches this deployment's `ToolSetArtifact` once at boot,
+  builds the `ToolSet` + `AgentBackend`, and exposes:
+  - `GET /health` — reports readiness + the loaded tool names.
+  - `POST /v1/execution` — accepts an `AgentRequest` JSON body
+    (`sessionId`, `userQuery`, optional `chatHistory`/`screenContext`) and
+    streams the resulting `AgentEvent`s back as Server-Sent Events
+    (`data: <json>\n\n` frames). Disconnecting the client aborts the
+    in-flight execution via `AbortController`/`AbortSignal`.
+- **`AgentBackend`** (`src/agent/types.ts`) — the execution-engine contract:
+  `execute(request: AgentRequest, signal: AbortSignal): AsyncIterable<AgentEvent>`.
+  `AgentEvent` is our own SSE-ready event protocol, decoupled from any model
+  SDK.
+  - `promptBuilder.ts` turns an `AgentRequest` + the project's stored
+    `ToolSetModelConfig` into what the model actually sees (system prompt +
+    messages) — no Director/rendering decisions, just enough to get a
+    text/tool-calling response.
+  - `EventAdapter<TSource, TTarget>` (`EventAdapter.ts`) translates a model
+    SDK's native stream parts into `AgentEvent`s. `VercelAiSdkEventStreamAdapter` is
+    the implementation for Vercel AI SDK's `streamText().fullStream`.
+  - `LLMProvider` (`LLMProvider.ts`) abstracts model/provider selection
+    (`ToolSetModelConfig.provider` -> a concrete SDK client). `OpenAIProvider`
+    is the only implementation today; adding another provider later is
+    additive (implement `LLMProvider`, wire it into the `LLMProvider[]` passed
+    to `VercelAiSdkAgentBackend`).
+  - `VercelAiSdkAgentBackend` is the `AgentBackend` implementation: resolves
+    the model via the matching `LLMProvider`, calls `streamText()` with the
+    boot-time `ToolSet` and a `stepCountIs(10)` step cap, and adapts
+    `fullStream` into `AgentEvent`s via the injected `EventAdapter`.
 - **`AgentStateFetcher`** (`src/stateFetcher/`) — fetches this deployment's
   own stored configuration (tools + model config). One implementation today,
   `SupabaseObjectStoreFetcher`, which holds **no Supabase credential at all**.
@@ -57,6 +82,6 @@ npm test        # vitest
 ## Out of scope for this task
 
 - The pipeline that generates/customizes and ships this template to users.
-- The actual agent loop (the "pass input state, get output state" logic).
-- Chat/conversation endpoints for end users of the deployed agent backend.
-- The Director / component catalog / layout system.
+- The Director / component catalog / layout system (`screenContext` on
+  `AgentRequest` is deliberately a loose/untyped JSON shape until that exists).
+- Frontend template/code.
