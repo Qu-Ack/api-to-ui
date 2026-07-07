@@ -4,12 +4,19 @@ A reproducible template for a single project's deployed agent backend. This is
 **the template itself** — the (out-of-scope) pipeline that generates and ships
 a customized copy of this to a user's own project is a separate, later task.
 
+> **Experimental branch note:** the Director/catalog pipeline described below
+> was ported on the `experiment/director-ui` branch, off `refactor`, as an
+> explicit spike ("patchy solution" per the requesting product decision) to
+> validate the old single-LLM-call Director design against the new stateless
+> agent-backend architecture. It has not been merged to `refactor` and is not
+> part of the base template's scope.
+
 ## Design
 
 The agent backend is a state machine: pass an input state (an `AgentRequest`),
 get an output state back (a stream of `AgentEvent`s). Out of scope for this
-task: the Director pipeline, the component catalog/layout system, the
-pipeline that generates/ships this template to users, and frontend code.
+task: the pipeline that generates/ships this template to users, and frontend
+code.
 
 - **`AgentServer`** (`src/server/`) — the transport-layer interface.
   `RestAgentServer` fetches this deployment's `ToolSetArtifact` once at boot,
@@ -49,6 +56,26 @@ pipeline that generates/ships this template to users, and frontend code.
     `AgentEvent`, this one is **not** produced via `EventAdapter` (there's no
     equivalent concept in a model SDK's own stream); `VercelAiSdkAgentBackend`
     computes and yields it directly.
+  - **Director** (`agent/director.ts`) — a second, forced-structured-output
+    LLM call (`generateObject` + `jsonSchema`, reusing the same
+    `LLMProvider`/`ToolSetModelConfig` as the main tool-calling turn — no
+    separate hardcoded "director model"), run once per turn *only if* this
+    turn called at least one `GET` tool successfully (pure mutation turns
+    leave the canvas untouched; the existing `suggestions` event already
+    nudges toward a natural follow-up `GET`). Given this turn's actual tool
+    results, each called tool's `responseSchema`, the component catalog, the
+    current `ActiveLayout`, and the user's query, it decides which catalog
+    component (if any) should render in which grid slot and how to map
+    response fields to that component's props (`SlotRenderDecision[]`).
+    Structural + semantic validation with one corrective retry, ported
+    directly from the old single-tenant Director.
+  - `renderer/propAssembler.ts` + `renderer/applyDecisions.ts` — pure,
+    deterministic (no LLM) functions that turn a `SlotRenderDecision` +
+    this turn's resolved data into concrete component props, and merge the
+    result into the `ActiveLayout`.
+  - After the Director runs, `VercelAiSdkAgentBackend` yields a
+    `{ type: "layout"; layout: ActiveLayout }` `AgentEvent` (before
+    `suggestions`) carrying the full updated canvas state.
 - **`AgentStateFetcher`** (`src/stateFetcher/`) — fetches this deployment's
   own stored configuration (tools + model config). One implementation today,
   `SupabaseObjectStoreFetcher`, which holds **no Supabase credential at all**.
@@ -74,27 +101,51 @@ This app is **self-contained on purpose** — it does not depend on
 package's. It's meant to eventually be extracted and run standalone, outside
 this monorepo, once the generation pipeline exists.
 
-## Catalog & component library placement (not implemented here)
+## Catalog & component library placement (implemented on this branch)
 
-Recorded for the future Director work (out of scope for this refactor — see
-`apps/frontend-template/README.md` for the other half of this
-recommendation):
+The recommendation recorded on `refactor` has been implemented here:
 
-- The **catalog** (`ComponentName` enum, prop-contract descriptions used to
-  build/validate the Director's LLM prompt, layout definitions) belongs
-  **here**, colocated with the future Director module — it's
-  backend/prompt-only data, never rendered, and the Director (a
-  post-processing stage after the model's tool loop, per the earlier
-  `EventAdapter` design discussion) would live here too.
+- **`src/catalog/`** (`types.ts`, `components.ts`, `layouts.ts`) — the
+  `ComponentName` enum, all 14 components' prop-contract descriptions used to
+  build/validate the Director's LLM prompt, and the `grid-2x2` `LayoutDef` —
+  lives here, colocated with the Director module. It's backend/prompt-only
+  data, never rendered directly; the Director (a post-processing stage after
+  the model's tool loop, per the earlier `EventAdapter` design discussion)
+  lives here too, as `agent/director.ts`.
 - The **actual React component implementations** (Table/Chart/Kanban/etc.)
-  belong in `apps/frontend-template` instead — duplicated per generated zip
+  live in `apps/frontend-template` instead — duplicated per generated zip
   rather than a shared npm package, for the same reason this app avoids
   depending on `packages/shared`: each exported zip must build/deploy
   independently without a private workspace package dependency.
-- A minimal shared "contract" (the `ComponentName` type + a
-  `FieldMapping`-equivalent) should be hand-duplicated into both templates
-  when that work starts, mirroring the existing `ToolSetArtifact`
-  duplication pattern.
+- The shared "contract" is `src/catalog/types.ts` (this app) and
+  `src/layout/types.ts` (frontend-template) — hand-duplicated, mirroring the
+  existing `ToolSetArtifact` duplication pattern. `ComponentName`, `LayoutId`,
+  `RenderInstruction`, `LayoutSlotState`, and `ActiveLayout` must be kept in
+  sync by hand across the two copies; `FieldMapping`/`SlotRenderDecision`
+  only need to exist on the backend side, since prop assembly is fully
+  server-side and the frontend only ever sees the assembled `props`.
+
+### Stateless canvas: `screenContext` round-trip
+
+This backend has no session/workspace DB, so `ActiveLayout` can't live
+server-side the way the old Supabase-backed worker did it. Instead it
+round-trips through `AgentRequest.screenContext` (deliberately loose
+`Record<string, unknown> | undefined` on the wire): the frontend owns
+`ActiveLayout` as client state and sends it back as `screenContext` on every
+request; `catalog/layouts.ts#parseActiveLayout` validates it and defaults to
+an empty `grid-2x2` canvas when it's missing or malformed (e.g. first turn,
+or a client that doesn't implement the canvas at all).
+
+### Deferred: LLM-free fast-refresh
+
+The Director re-runs its full LLM call on *every* turn that produced new
+`GET` data, even if the new data is a superset/refresh of what's already
+rendered in an unrelated slot. The old codebase had an `INVALIDATION_MAP` /
+`SlotDataState` mechanism to skip the LLM call and refresh a slot's props
+deterministically when the shape of the new data obviously matches what's
+already there (see `renderer/applyDecisions.ts`'s doc comment for the
+specific pieces omitted: `SlotDataState`, `resourceTags`). This is explicit
+future work, not implemented on this branch.
 
 ## Configuration
 
@@ -116,6 +167,5 @@ npm test        # vitest
 ## Out of scope for this task
 
 - The pipeline that generates/customizes and ships this template to users.
-- The Director / component catalog / layout system (`screenContext` on
-  `AgentRequest` is deliberately a loose/untyped JSON shape until that exists).
-- Frontend template/code.
+- LLM-free fast-refresh / `INVALIDATION_MAP` for the Director (see above).
+- Frontend template/code (see `apps/frontend-template/README.md`).
