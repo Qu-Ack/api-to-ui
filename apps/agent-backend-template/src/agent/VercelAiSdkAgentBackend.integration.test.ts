@@ -162,4 +162,74 @@ describe.skipIf(!OPENAI_API_KEY)("VercelAiSdkAgentBackend (real OpenAI integrati
     },
     30_000
   );
+
+  it(
+    "runs the real Director after a GET tool call and yields a layout event with an assembled render",
+    async () => {
+      const toolSet: ToolSet = {
+        getTodos: tool({
+          description: "Returns the user's todo list.",
+          inputSchema: jsonSchema({ type: "object", properties: {} }),
+          execute: async () => [
+            { id: 1, title: "Buy milk", status: "open" },
+            { id: 2, title: "Walk dog", status: "done" },
+          ],
+        }),
+      };
+
+      const artifact: ToolSetArtifact = {
+        ...makeArtifact({
+          systemPrompt: "You must call the getTodos tool whenever asked about todos, then briefly summarize the result.",
+        }),
+        tools: [
+          {
+            name: "getTodos",
+            description: "Returns the user's todo list.",
+            inputSchema: { type: "object", properties: {} },
+            endpoint: {
+              method: "GET",
+              path: "/todos",
+              baseUrl: "http://localhost:4001",
+              parameters: [],
+              responseSchema: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    id: { type: "number" },
+                    title: { type: "string" },
+                    status: { type: "string", description: "One of open, done" },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      };
+
+      const backend = new VercelAiSdkAgentBackend(artifact, toolSet, new VercelAiSdkEventStreamAdapter(), [provider]);
+
+      const events = await collect(
+        backend.execute(
+          makeRequest({ sessionId: "director-session", userQuery: "Show my todos in a table" }),
+          new AbortController().signal
+        )
+      );
+
+      expect(events.some((e) => e.type === "error")).toBe(false);
+      const layoutEvent = events.find((e): e is Extract<AgentEvent, { type: "layout" }> => e.type === "layout");
+      expect(layoutEvent).toBeDefined();
+
+      const filledSlot = layoutEvent!.layout.slots.find((s) => s.render !== null);
+      expect(filledSlot).toBeDefined();
+      expect(filledSlot!.render!.props).toBeTruthy();
+
+      // The layout event must be yielded before the finish event's downstream
+      // suggestions event, matching the documented ordering.
+      const layoutIndex = events.findIndex((e) => e.type === "layout");
+      const suggestionsIndex = events.findIndex((e) => e.type === "suggestions");
+      if (suggestionsIndex !== -1) expect(layoutIndex).toBeLessThan(suggestionsIndex);
+    },
+    30_000
+  );
 });
