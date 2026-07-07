@@ -1,9 +1,8 @@
 import { useEffect, useRef } from "react";
 import { ChatInput } from "./components/ChatInput.js";
 import { ChatMessage } from "./components/ChatMessage.js";
+import { LayoutPanel } from "./components/LayoutPanel.js";
 import { useChat } from "./hooks/useChat.js";
-
-const AGENT_BACKEND_URL = import.meta.env.VITE_AGENT_BACKEND_URL ?? "";
 
 function MissingConfigNotice() {
   return (
@@ -20,7 +19,10 @@ function MissingConfigNotice() {
 }
 
 export default function App() {
-  const { messages, isStreaming, sendMessage } = useChat(AGENT_BACKEND_URL);
+  // Read at render time (not module load time) so tests can stub this via
+  // vi.stubEnv() before rendering.
+  const AGENT_BACKEND_URL = import.meta.env.VITE_AGENT_BACKEND_URL ?? "";
+  const { messages, isStreaming, activeLayout, sendMessage } = useChat(AGENT_BACKEND_URL);
   const scrollAnchorRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -35,17 +37,25 @@ export default function App() {
         <h1 className="text-sm font-semibold text-slate-800">API Chat</h1>
       </header>
 
-      <main className="flex-1 space-y-4 overflow-y-auto px-4 py-6">
-        {messages.length === 0 && (
-          <p className="mt-10 text-center text-sm text-slate-400">Ask me anything about your data.</p>
-        )}
-        {messages.map((message) => (
-          <ChatMessage key={message.id} message={message} onSelectSuggestion={(s) => sendMessage(s.label)} />
-        ))}
-        <div ref={scrollAnchorRef} />
-      </main>
+      <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 w-full max-w-md flex-col border-r border-slate-200 bg-slate-50">
+          <main className="flex-1 space-y-4 overflow-y-auto px-4 py-6">
+            {messages.length === 0 && (
+              <p className="mt-10 text-center text-sm text-slate-400">Ask me anything about your data.</p>
+            )}
+            {messages.map((message) => (
+              <ChatMessage key={message.id} message={message} onSelectSuggestion={(s) => sendMessage(s.label)} />
+            ))}
+            <div ref={scrollAnchorRef} />
+          </main>
 
-      <ChatInput onSend={sendMessage} disabled={isStreaming} />
+          <ChatInput onSend={sendMessage} disabled={isStreaming} />
+        </div>
+
+        <div className="hidden flex-1 md:block">
+          <LayoutPanel activeLayout={activeLayout} />
+        </div>
+      </div>
     </div>
   );
 }
