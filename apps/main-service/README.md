@@ -56,6 +56,16 @@ User-facing (Supabase JWT via `Authorization: Bearer`, RLS-scoped):
 - `GET /projects/:id/versions/:version/download` — raw artifact bytes.
 - `POST /projects/:id/api-keys` — mints a new project-scoped API key (raw key
   returned once; only its hash is stored). See "Agent credentialing" below.
+- `POST /projects/:id/generate/agent-backend` — streams back a downloadable
+  `application/zip` of `apps/agent-backend-template`'s full source, with a
+  freshly-minted project API key and this deployment's own `MAIN_SERVICE_URL`
+  injected into a generated `.env` (`OPENAI_API_KEY` left blank for the user
+  to fill in). Every call mints a distinct key. See "Generation pipeline"
+  below.
+- `POST /projects/:id/generate/frontend` — streams back a downloadable
+  `application/zip` of `apps/frontend-template`'s full source, with a blank
+  `VITE_AGENT_BACKEND_URL` placeholder in its `.env` (unknown until the user
+  deploys the agent-backend zip above).
 
 Agent-facing (project-scoped API key via `Authorization: Bearer`, **not** a
 user session — mounted before `requireAuth()` so no Supabase JWT is needed):
@@ -75,6 +85,33 @@ signed URL scoped to exactly one Storage object. The agent backend downloads
 the artifact directly from Storage/CDN, not through this service. Revoking a
 deployment is just revoking its API key row; it never had a live Supabase
 identity to revoke.
+
+### Generation pipeline
+
+`src/generation/` turns a project into two downloadable, independently
+deployable codebases (not just build artifacts) — the whole point being that
+a user can `npm install && npm run build` either one themselves:
+
+- `packageTemplate(sourceDir, envFileContents)` zips a source directory
+  in-memory (`adm-zip`), excluding `node_modules`/`dist`/`.git`/any existing
+  `.env`, then injects the given `.env` contents as the zip's `.env`. Reads
+  the real sibling app folders directly via relative filesystem paths at
+  request time (`apps/agent-backend-template`, `apps/frontend-template`) —
+  this assumes `apps/main-service` is deployed alongside a full monorepo
+  checkout, not a pre-built template snapshot.
+- `generateAgentBackendZip`/`generateFrontendZip` build each app's
+  project-specific `.env` and call `packageTemplate`. The agent-backend zip
+  requires minting a fresh project API key (reusing
+  [`apiKeysService.ts`](src/apiKeys/apiKeysService.ts) — a raw key can only
+  ever be returned once, so there is no way to "re-download" a previous
+  key); the frontend zip has no such per-download secret, so it's
+  synchronous and stateless.
+- The two `POST /projects/:id/generate/*` routes check that the caller's
+  own user-scoped Supabase client can actually see the `projects` row
+  (`projects`'s "owner select" RLS policy is the real ownership check —
+  the route just asks whether the row is visible, rather than
+  reimplementing ownership logic) before generating anything, returning
+  `404` otherwise.
 
 ## Development
 

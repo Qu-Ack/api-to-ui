@@ -5,6 +5,7 @@ import { createAuthRouter } from "./routes/auth.js";
 import { createProjectsRouter } from "./routes/projects.js";
 import { createApiKeysRouter } from "./routes/apiKeys.js";
 import { createAgentAccessRouter } from "./routes/agentAccess.js";
+import { createGenerationRouter } from "./routes/generation.js";
 
 export function createApp() {
   const app = express();
@@ -21,6 +22,7 @@ export function createApp() {
   app.use(createAuthRouter());
   app.use(createProjectsRouter());
   app.use(createApiKeysRouter());
+  app.use(createGenerationRouter(process.env.MAIN_SERVICE_URL ?? "http://localhost:3001"));
 
   return app;
 }
