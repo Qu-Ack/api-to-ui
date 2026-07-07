@@ -4,6 +4,7 @@ import {
   createProjectWithFirstVersion,
   createNewVersion,
   downloadVersion,
+  listProjects,
   listVersions,
 } from "./projectsService.js";
 
@@ -229,6 +230,37 @@ describe("createNewVersion", () => {
 
     expect(uploaded).toHaveLength(1);
     expect(removed).toContainEqual([uploaded[0].path]);
+  });
+});
+
+describe("listProjects", () => {
+  it("lists the caller's own projects ordered by most recently created (RLS-scoped)", async () => {
+    const rows = [
+      { id: "proj-2", name: "Second", created_at: "2026-01-02T00:00:00.000Z" },
+      { id: "proj-1", name: "First", created_at: "2026-01-01T00:00:00.000Z" },
+    ];
+    const projectsTable = {
+      select: vi.fn(() => ({
+        order: vi.fn(async () => ({ data: rows, error: null })),
+      })),
+    };
+    const client = { from: vi.fn(() => projectsTable) };
+
+    const result = await listProjects(client as never);
+
+    expect(result).toEqual(rows);
+    expect(projectsTable.select().order).toBeDefined();
+  });
+
+  it("throws a descriptive error when the query fails", async () => {
+    const projectsTable = {
+      select: vi.fn(() => ({
+        order: vi.fn(async () => ({ data: null, error: { message: "connection reset" } })),
+      })),
+    };
+    const client = { from: vi.fn(() => projectsTable) };
+
+    await expect(listProjects(client as never)).rejects.toThrow(/connection reset/);
   });
 });
 

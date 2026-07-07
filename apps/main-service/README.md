@@ -50,6 +50,8 @@ management, and converting an OpenAPI spec into a versioned, per-user
 User-facing (Supabase JWT via `Authorization: Bearer`, RLS-scoped):
 
 - `GET /auth/me` — the caller's own `profiles` row.
+- `GET /projects` — lists the caller's own projects (RLS-scoped), most
+  recently created first.
 - `POST /projects` — `{ name, specSource: { type: 'url'|'inline', ... }, model }` → creates a project + version 1.
 - `POST /projects/:id/versions` — regenerate a new version.
 - `GET /projects/:id/versions` — list versions (RLS-scoped).
