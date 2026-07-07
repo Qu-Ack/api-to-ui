@@ -1,5 +1,6 @@
 import "dotenv/config";
 import express from "express";
+import { createCorsMiddleware } from "./middleware/cors.js";
 import { requireAuth } from "./middleware/requireAuth.js";
 import { createAuthRouter } from "./routes/auth.js";
 import { createProjectsRouter } from "./routes/projects.js";
@@ -9,6 +10,7 @@ import { createGenerationRouter } from "./routes/generation.js";
 
 export function createApp() {
   const app = express();
+  app.use(createCorsMiddleware(process.env.CORS_ALLOWED_ORIGIN));
   app.use(express.json({ limit: "5mb" }));
 
   app.get("/healthz", (_req, res) => res.status(200).json({ ok: true }));
