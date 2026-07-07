@@ -7,7 +7,7 @@ const REQUIRED_ENV = {
   OPENAI_API_KEY: "sk-openai-test",
 };
 
-const ENV_KEYS = [...Object.keys(REQUIRED_ENV), "TOOLSET_VERSION", "PORT"];
+const ENV_KEYS = [...Object.keys(REQUIRED_ENV), "TOOLSET_VERSION", "PORT", "CORS_ALLOWED_ORIGIN"];
 
 describe("loadConfig", () => {
   let originalEnv: Record<string, string | undefined>;
@@ -38,16 +38,22 @@ describe("loadConfig", () => {
       openaiApiKey: "sk-openai-test",
       toolsetVersion: undefined,
       port: 3000,
+      corsAllowedOrigin: "*",
     });
   });
 
-  it("respects TOOLSET_VERSION and PORT overrides", () => {
-    Object.assign(process.env, REQUIRED_ENV, { TOOLSET_VERSION: "5", PORT: "8080" });
+  it("respects TOOLSET_VERSION, PORT and CORS_ALLOWED_ORIGIN overrides", () => {
+    Object.assign(process.env, REQUIRED_ENV, {
+      TOOLSET_VERSION: "5",
+      PORT: "8080",
+      CORS_ALLOWED_ORIGIN: "https://myproject.github.io",
+    });
 
     const config = loadConfig();
 
     expect(config.toolsetVersion).toBe(5);
     expect(config.port).toBe(8080);
+    expect(config.corsAllowedOrigin).toBe("https://myproject.github.io");
   });
 
   it.each(Object.keys(REQUIRED_ENV))("throws a descriptive error when %s is missing", (missingKey) => {

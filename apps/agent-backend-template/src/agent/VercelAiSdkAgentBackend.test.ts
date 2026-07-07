@@ -18,14 +18,17 @@ vi.mock("ai", async (importOriginal) => {
 import { VercelAiSdkAgentBackend } from "./VercelAiSdkAgentBackend.js";
 import { VercelAiSdkEventStreamAdapter } from "./VercelAiSdkEventStreamAdapter.js";
 
-function makeArtifact(overrides: Partial<ToolSetArtifact["model"]> = {}): ToolSetArtifact {
+function makeArtifact(
+  overrides: Partial<ToolSetArtifact["model"]> = {},
+  tools: ToolSetArtifact["tools"] = []
+): ToolSetArtifact {
   return {
     formatVersion: 1,
     projectId: "proj_1",
     version: 1,
     createdAt: "2026-01-01T00:00:00.000Z",
     model: { provider: "openai", modelId: "gpt-4o", temperature: 0.3, ...overrides },
-    tools: [],
+    tools,
   };
 }
 
@@ -140,6 +143,61 @@ describe("VercelAiSdkAgentBackend", () => {
       { type: "text-end", id: "t1" },
       { type: "finish", reason: "stop" },
     ]);
+  });
+
+  it("yields a suggestions event after finish, computed from tool calls made this turn", async () => {
+    streamTextMock.mockReturnValue({
+      fullStream: fakeFullStream([
+        { type: "tool-call", toolCallId: "c1", toolName: "listTodos", input: {} },
+        { type: "tool-result", toolCallId: "c1", toolName: "listTodos", input: {}, output: [] },
+        { type: "finish", finishReason: "stop", rawFinishReason: "stop", totalUsage: {} as never },
+      ]),
+    });
+    const tools: ToolSetArtifact["tools"] = [
+      {
+        name: "listTodos",
+        description: "List todos",
+        inputSchema: { type: "object", properties: {} },
+        endpoint: { method: "GET", path: "/todos", baseUrl: "https://api.example.com", parameters: [] },
+      },
+      {
+        name: "createTodo",
+        description: "Create a todo",
+        inputSchema: { type: "object", properties: {} },
+        endpoint: { method: "POST", path: "/todos", baseUrl: "https://api.example.com", parameters: [] },
+      },
+    ];
+    const backend = new VercelAiSdkAgentBackend(
+      makeArtifact({}, tools),
+      {} as ToolSet,
+      new VercelAiSdkEventStreamAdapter(),
+      [fakeProvider("openai")]
+    );
+
+    const events = await collect(backend.execute(makeRequest(), new AbortController().signal));
+
+    expect(events.at(-1)).toEqual({
+      type: "suggestions",
+      suggestions: [{ toolName: "createTodo", label: expect.stringMatching(/create/i) }],
+    });
+  });
+
+  it("does not yield a suggestions event when no tools were called this turn", async () => {
+    streamTextMock.mockReturnValue({
+      fullStream: fakeFullStream([
+        { type: "text-start", id: "t1" },
+        { type: "text-delta", id: "t1", text: "hi" },
+        { type: "text-end", id: "t1" },
+        { type: "finish", finishReason: "stop", rawFinishReason: "stop", totalUsage: {} as never },
+      ]),
+    });
+    const backend = new VercelAiSdkAgentBackend(makeArtifact(), {} as ToolSet, new VercelAiSdkEventStreamAdapter(), [
+      fakeProvider("openai"),
+    ]);
+
+    const events = await collect(backend.execute(makeRequest(), new AbortController().signal));
+
+    expect(events.some((e) => e.type === "suggestions")).toBe(false);
   });
 
   it("yields an error event instead of throwing when streamText/model resolution fails", async () => {

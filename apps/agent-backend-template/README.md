@@ -40,6 +40,15 @@ pipeline that generates/ships this template to users, and frontend code.
     the model via the matching `LLMProvider`, calls `streamText()` with the
     boot-time `ToolSet` and a `stepCountIs(10)` step cap, and adapts
     `fullStream` into `AgentEvent`s via the injected `EventAdapter`.
+  - `suggestions.ts` computes a deterministic, LLM-free `suggestions`
+    `AgentEvent` after `finish`: given which tool(s) were actually called
+    this turn, it suggests sibling operations on the same resource (e.g.
+    after `GET /todos` -> suggest `POST /todos`; after `GET /todos/{id}` ->
+    suggest `PATCH`/`DELETE /todos/{id}`), derived straight from the
+    project's `ToolSetArtifact.tools` — no extra LLM call. Unlike every other
+    `AgentEvent`, this one is **not** produced via `EventAdapter` (there's no
+    equivalent concept in a model SDK's own stream); `VercelAiSdkAgentBackend`
+    computes and yields it directly.
 - **`AgentStateFetcher`** (`src/stateFetcher/`) — fetches this deployment's
   own stored configuration (tools + model config). One implementation today,
   `SupabaseObjectStoreFetcher`, which holds **no Supabase credential at all**.
@@ -68,7 +77,10 @@ this monorepo, once the generation pipeline exists.
 ## Configuration
 
 See `.env.example`. All config is fixed at boot via env vars — one deployed
-instance always serves exactly one project/version.
+instance always serves exactly one project/version. `CORS_ALLOWED_ORIGIN`
+(default `*`) sets `Access-Control-Allow-Origin` on every response, since the
+deployed frontend-template (typically hosted on GitHub Pages, a different
+origin) calls `POST /v1/execution` directly from the browser.
 
 ## Running
 

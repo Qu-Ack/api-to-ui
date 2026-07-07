@@ -3,6 +3,7 @@ import type { ToolSetArtifact } from "../types.js";
 import type { EventAdapter } from "./EventAdapter.js";
 import type { LLMProvider } from "./LLMProvider.js";
 import { buildPrompt } from "./promptBuilder.js";
+import { suggestNextActions } from "./suggestions.js";
 import type { AgentBackend, AgentEvent, AgentRequest } from "./types.js";
 import type { VercelAiSdkStreamPart } from "./VercelAiSdkEventStreamAdapter.js";
 
@@ -50,10 +51,18 @@ export class VercelAiSdkAgentBackend implements AgentBackend {
         abortSignal: signal,
       });
 
+      const calledToolNames: string[] = [];
+
       for await (const part of result.fullStream as AsyncIterable<VercelAiSdkStreamPart>) {
         for (const event of this.adapter.adapt(part)) {
+          if (event.type === "tool-call") calledToolNames.push(event.toolName);
           yield event;
         }
+      }
+
+      const suggestions = suggestNextActions(this.artifact.tools, calledToolNames);
+      if (suggestions.length > 0) {
+        yield { type: "suggestions", suggestions };
       }
     } catch (err) {
       yield { type: "error", message: stringifyError(err) };
