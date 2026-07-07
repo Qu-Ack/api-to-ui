@@ -24,7 +24,7 @@ if (process.env.NODE_ENV !== "test") {
   const server = new RestAgentServer(
     fetcher,
     (artifact, toolSet) => new VercelAiSdkAgentBackend(artifact, toolSet, eventStreamAdapter, [openAIProvider]),
-    { port: config.port }
+    { port: config.port, corsAllowedOrigin: config.corsAllowedOrigin }
   );
 
   server

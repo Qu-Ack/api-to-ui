@@ -24,6 +24,11 @@ export interface AgentRequest {
  * Our own SSE-ready event protocol. Deliberately not coupled to any
  * particular model SDK's stream part types — an EventAdapter is
  * responsible for translating an SDK's native stream into these.
+ *
+ * `suggestions` is the one exception: it's never produced by an EventAdapter
+ * (there's no equivalent concept in a model SDK's own stream). It's computed
+ * deterministically by AgentBackend itself, from the tool(s) actually called
+ * this turn — see suggestions.ts.
  */
 export type AgentEvent =
   | { type: "start"; sessionId: string }
@@ -34,7 +39,8 @@ export type AgentEvent =
   | { type: "tool-result"; toolCallId: string; toolName: string; output: unknown }
   | { type: "tool-error"; toolCallId: string; toolName: string; error: string }
   | { type: "error"; message: string }
-  | { type: "finish"; reason: string };
+  | { type: "finish"; reason: string }
+  | { type: "suggestions"; suggestions: { toolName: string; label: string }[] };
 
 /**
  * Public-facing execution engine contract. Deliberately allows multiple

@@ -192,4 +192,41 @@ describe("RestAgentServer", () => {
 
     await vi.waitFor(() => expect(capturedSignal?.aborted).toBe(true));
   });
+
+  it("sets Access-Control-Allow-Origin on responses to the configured origin", async () => {
+    server = new RestAgentServer(makeFetcher(), () => makeAgentBackend([]), {
+      port: 0,
+      corsAllowedOrigin: "https://myproject.github.io",
+    });
+    await server.start();
+
+    const res = await request(server.app).get("/health");
+
+    expect(res.headers["access-control-allow-origin"]).toBe("https://myproject.github.io");
+  });
+
+  it("defaults Access-Control-Allow-Origin to '*' when not configured", async () => {
+    server = new RestAgentServer(makeFetcher(), () => makeAgentBackend([]), { port: 0 });
+    await server.start();
+
+    const res = await request(server.app).get("/health");
+
+    expect(res.headers["access-control-allow-origin"]).toBe("*");
+  });
+
+  it("responds to an OPTIONS preflight request without requiring the artifact to be loaded", async () => {
+    server = new RestAgentServer(makeFetcher(), () => makeAgentBackend([]), {
+      port: 0,
+      corsAllowedOrigin: "https://myproject.github.io",
+    });
+
+    const res = await request(server.app)
+      .options("/v1/execution")
+      .set("Access-Control-Request-Method", "POST")
+      .set("Access-Control-Request-Headers", "Content-Type");
+
+    expect(res.status).toBe(204);
+    expect(res.headers["access-control-allow-origin"]).toBe("https://myproject.github.io");
+    expect(res.headers["access-control-allow-methods"]).toContain("POST");
+  });
 });

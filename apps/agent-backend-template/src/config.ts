@@ -10,6 +10,11 @@ export interface AgentBackendConfig {
   /** Which toolset version to serve — omit to use main-service's current latest. */
   toolsetVersion: number | undefined;
   port: number;
+  /** Access-Control-Allow-Origin for POST /v1/execution — the deployed
+   * frontend-template (e.g. on GitHub Pages) is a different origin, so this
+   * has to be an explicit allowlist entry (or "*" by default) rather than
+   * assuming same-origin. */
+  corsAllowedOrigin: string;
 }
 
 function requiredEnv(name: string): string {
@@ -32,5 +37,6 @@ export function loadConfig(): AgentBackendConfig {
     openaiApiKey: requiredEnv("OPENAI_API_KEY"),
     toolsetVersion: process.env.TOOLSET_VERSION !== undefined ? Number(process.env.TOOLSET_VERSION) : undefined,
     port: Number(process.env.PORT ?? 3000),
+    corsAllowedOrigin: process.env.CORS_ALLOWED_ORIGIN ?? "*",
   };
 }

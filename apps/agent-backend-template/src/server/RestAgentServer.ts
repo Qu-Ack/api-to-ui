@@ -9,6 +9,10 @@ import type { AgentServer } from "./AgentServer.js";
 
 export interface RestAgentServerOptions {
   port: number;
+  /** Access-Control-Allow-Origin for every response. Defaults to "*". The
+   * deployed frontend-template (e.g. on GitHub Pages) calls this server
+   * cross-origin, so CORS has to be explicit rather than same-origin. */
+  corsAllowedOrigin?: string;
 }
 
 /**
@@ -68,6 +72,18 @@ export class RestAgentServer implements AgentServer {
     private readonly createAgentBackend: AgentBackendFactory,
     private readonly options: RestAgentServerOptions
   ) {
+    const corsAllowedOrigin = this.options.corsAllowedOrigin ?? "*";
+
+    this.app.use((req, res, next) => {
+      res.setHeader("Access-Control-Allow-Origin", corsAllowedOrigin);
+      res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+      if (req.method === "OPTIONS") {
+        res.status(204).end();
+        return;
+      }
+      next();
+    });
     this.app.use(express.json());
 
     this.app.get("/health", (_req, res) => {
