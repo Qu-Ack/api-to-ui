@@ -24,6 +24,17 @@ function validateCreateBody(body: CreateProjectBody): string | null {
 export function createProjectsRouter(): Router {
   const router = Router();
 
+  router.get("/projects", async (req, res) => {
+    const { supabase } = req as unknown as AuthedRequest;
+
+    try {
+      const projects = await projectsService.listProjects(supabase);
+      res.status(200).json(projects);
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
   router.post("/projects", async (req, res) => {
     const { user, supabase } = req as unknown as AuthedRequest;
     const body = req.body as CreateProjectBody;

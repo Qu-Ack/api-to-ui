@@ -28,8 +28,9 @@ The history on `main` remains available for reference during the migration.
   tool calls and deterministic suggestion chips. Hostable on GitHub Pages.
   Self-contained, same reasoning as `agent-backend-template`. See
   [apps/frontend-template/README.md](apps/frontend-template/README.md).
-- `apps/frontend` — main-service's own control-plane UI; placeholder, not
-  built yet.
+- `apps/frontend` — main-service's own control-plane UI: Google OAuth sign-in,
+  project creation, and downloading the two generated zips. See
+  [apps/frontend/README.md](apps/frontend/README.md).
 - `packages/shared` — spec types, parser, and the `ToolSetArtifact`
   build/codec/runtime pipeline used by `main-service` (and duplicated,
   intentionally, into `agent-backend-template`).
@@ -95,7 +96,7 @@ system (`screenContext` stays a loose/untyped JSON shape until that exists),
 the pipeline that generates and ships a customized copy of the template to a
 user's own project, and any frontend code.
 
-### 4. Frontend template + suggestions (in progress)
+### 4. Frontend template + generation pipeline + control-plane UI (done)
 
 Deterministic, LLM-free suggestion chips and the first exportable frontend:
 
@@ -124,10 +125,18 @@ Deterministic, LLM-free suggestion chips and the first exportable frontend:
   sibling app folders directly via relative filesystem paths, assuming a
   full monorepo checkout alongside `main-service`). See "Generation
   pipeline" in
-  [apps/main-service/README.md](apps/main-service/README.md).
-
-Still pending from this slice: `apps/frontend` (main-service's own
-control-plane UI).
+  [apps/main-service/README.md](apps/main-service/README.md). It also
+  gained a `GET /projects` list endpoint (RLS-scoped), needed by the new UI
+  below.
+- `apps/frontend`: main-service's own control-plane UI (Vite + React +
+  Tailwind, no router — a single authenticated view). Performs the Google
+  OAuth flow directly against Supabase Auth (anon key only, same pattern as
+  every other client in this repo) via `useSession`; a thin `apiClient`
+  attaches the resulting access token as a bearer header on every
+  `main-service` call. `ProjectsPage` lists/creates projects and triggers
+  the two generation endpoints, saving the resulting zip via a plain
+  anchor-click download — no server round-trip beyond the initial request.
+  See [apps/frontend/README.md](apps/frontend/README.md).
 
 Red/green TDD throughout — see each package's `*.test.ts`/`*.test.tsx` files
 alongside their implementation.

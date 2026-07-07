@@ -17,6 +17,32 @@ function appAsUser(userId: string) {
   return app;
 }
 
+describe("GET /projects", () => {
+  it("returns the caller's own projects", async () => {
+    vi.spyOn(projectsService, "listProjects").mockResolvedValue([
+      { id: "proj-1", name: "My API" },
+      { id: "proj-2", name: "Other API" },
+    ]);
+
+    const res = await request(appAsUser("user-1")).get("/projects");
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual([
+      { id: "proj-1", name: "My API" },
+      { id: "proj-2", name: "Other API" },
+    ]);
+  });
+
+  it("returns 500 with the error message on failure", async () => {
+    vi.spyOn(projectsService, "listProjects").mockRejectedValue(new Error("connection reset"));
+
+    const res = await request(appAsUser("user-1")).get("/projects");
+
+    expect(res.status).toBe(500);
+    expect(res.body.error).toContain("connection reset");
+  });
+});
+
 describe("POST /projects", () => {
   it("creates a project + first version and returns 201", async () => {
     vi.spyOn(projectsService, "createProjectWithFirstVersion").mockResolvedValue({

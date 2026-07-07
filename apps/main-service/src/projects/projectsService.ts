@@ -131,6 +131,21 @@ export async function createProjectWithFirstVersion(
   }
 }
 
+/**
+ * Lists the caller's own projects. Relies on the "projects: owner select"
+ * RLS policy for scoping -- the user-scoped client already only sees rows
+ * where user_id = auth.uid(), so no explicit filter is needed here.
+ */
+export async function listProjects(supabase: SupabaseClient): Promise<Record<string, unknown>[]> {
+  const { data, error } = await supabase.from("projects").select("*").order("created_at", { ascending: false });
+
+  if (error) {
+    throw new Error(`Failed to list projects: ${error.message}`);
+  }
+
+  return (data ?? []) as Record<string, unknown>[];
+}
+
 export async function listVersions(supabase: SupabaseClient, projectId: string): Promise<Record<string, unknown>[]> {
   const { data, error } = await supabase
     .from("toolset_versions")
