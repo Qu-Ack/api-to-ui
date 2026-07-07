@@ -115,6 +115,19 @@ Deterministic, LLM-free suggestion chips and the first exportable frontend:
   `fetch`-based SSE consumption; components render it. See
   [apps/frontend-template/README.md](apps/frontend-template/README.md),
   including where the future Director/component-catalog work should live.
+- `apps/main-service` gained a generation pipeline
+  (`src/generation/`, `POST /projects/:id/generate/agent-backend` and
+  `POST /projects/:id/generate/frontend`): each streams back a downloadable
+  zip of the corresponding template's **full source** (not a build
+  artifact), with a project-specific `.env` injected — a fresh project API
+  key for the agent-backend zip (`packageTemplate`/`generateZip` read the
+  sibling app folders directly via relative filesystem paths, assuming a
+  full monorepo checkout alongside `main-service`). See "Generation
+  pipeline" in
+  [apps/main-service/README.md](apps/main-service/README.md).
+
+Still pending from this slice: `apps/frontend` (main-service's own
+control-plane UI).
 
 Red/green TDD throughout — see each package's `*.test.ts`/`*.test.tsx` files
 alongside their implementation.
