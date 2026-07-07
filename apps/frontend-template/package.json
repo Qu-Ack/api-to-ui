@@ -1,0 +1,34 @@
+{
+  "name": "@api-to-ui/frontend-template",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone, exportable chat UI template for a single project's deployed agent backend. Talks directly to a deployed apps/agent-backend-template instance over POST /v1/execution (SSE). Deliberately self-contained (no workspace dependencies) so it can be zipped and shipped as its own static site, e.g. on GitHub Pages.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.app.json"
+  },
+  "dependencies": {
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "lucide-react": "^1.23.0",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
+    "tailwind-merge": "^3.6.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.2",
+    "@testing-library/jest-dom": "^6.9.1",
+    "@testing-library/react": "^16.3.2",
+    "@testing-library/user-event": "^14.6.1",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.0.3",
+    "jsdom": "^29.1.1",
+    "tailwindcss": "^4.3.2",
+    "vite": "^8.1.3"
+  }
+}

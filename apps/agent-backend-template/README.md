@@ -65,6 +65,28 @@ This app is **self-contained on purpose** — it does not depend on
 package's. It's meant to eventually be extracted and run standalone, outside
 this monorepo, once the generation pipeline exists.
 
+## Catalog & component library placement (not implemented here)
+
+Recorded for the future Director work (out of scope for this refactor — see
+`apps/frontend-template/README.md` for the other half of this
+recommendation):
+
+- The **catalog** (`ComponentName` enum, prop-contract descriptions used to
+  build/validate the Director's LLM prompt, layout definitions) belongs
+  **here**, colocated with the future Director module — it's
+  backend/prompt-only data, never rendered, and the Director (a
+  post-processing stage after the model's tool loop, per the earlier
+  `EventAdapter` design discussion) would live here too.
+- The **actual React component implementations** (Table/Chart/Kanban/etc.)
+  belong in `apps/frontend-template` instead — duplicated per generated zip
+  rather than a shared npm package, for the same reason this app avoids
+  depending on `packages/shared`: each exported zip must build/deploy
+  independently without a private workspace package dependency.
+- A minimal shared "contract" (the `ComponentName` type + a
+  `FieldMapping`-equivalent) should be hand-duplicated into both templates
+  when that work starts, mirroring the existing `ToolSetArtifact`
+  duplication pattern.
+
 ## Configuration
 
 See `.env.example`. All config is fixed at boot via env vars — one deployed
