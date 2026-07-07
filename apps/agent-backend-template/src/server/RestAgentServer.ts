@@ -118,8 +118,12 @@ export class RestAgentServer implements AgentServer {
     });
     res.flushHeaders();
 
+    // Use res "close" (fires when the response socket actually disconnects),
+    // not req "close" (fires as soon as express.json() finishes reading the
+    // request body -- long before the client disconnects -- which would abort
+    // every execution almost immediately after it starts).
     const controller = new AbortController();
-    req.on("close", () => controller.abort());
+    res.on("close", () => controller.abort());
 
     try {
       for await (const event of this.agentBackend.execute(agentRequest, controller.signal)) {

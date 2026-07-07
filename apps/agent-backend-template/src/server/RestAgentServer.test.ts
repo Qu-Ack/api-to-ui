@@ -193,6 +193,52 @@ describe("RestAgentServer", () => {
     await vi.waitFor(() => expect(capturedSignal?.aborted).toBe(true));
   });
 
+  it("does not abort the signal merely because the request body has finished being read", async () => {
+    // Regression test: express.json() fully drains `req` before the handler
+    // even runs, so `req` emits "close" almost immediately -- long before the
+    // client actually disconnects. Wiring abort-on-disconnect off of `req`
+    // instead of `res` aborts every execution right after it starts.
+    let capturedSignal: AbortSignal | undefined;
+    let sawAbortedBeforeFinishing = false;
+    const backend: AgentBackend = {
+      async *execute(_req, signal) {
+        capturedSignal = signal;
+        yield { type: "start", sessionId: "s1" };
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        if (signal.aborted) sawAbortedBeforeFinishing = true;
+        yield { type: "finish", reason: "stop" };
+      },
+    };
+    server = new RestAgentServer(makeFetcher(), () => backend, { port: 0 });
+    await server.start();
+
+    extraHttpServer = http.createServer(server.app).listen(0);
+    const { port } = extraHttpServer.address() as AddressInfo;
+
+    const body = await new Promise<string>((resolve, reject) => {
+      const chunks: Buffer[] = [];
+      const clientReq = http.request(
+        {
+          method: "POST",
+          host: "127.0.0.1",
+          port,
+          path: "/v1/execution",
+          headers: { "Content-Type": "application/json" },
+        },
+        (res) => {
+          res.on("data", (chunk) => chunks.push(chunk as Buffer));
+          res.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+        }
+      );
+      clientReq.on("error", reject);
+      clientReq.end(JSON.stringify({ sessionId: "s1", userQuery: "hi" }));
+    });
+
+    expect(sawAbortedBeforeFinishing).toBe(false);
+    expect(body).toContain('"type":"finish"');
+    expect(capturedSignal?.aborted).toBe(true);
+  });
+
   it("sets Access-Control-Allow-Origin on responses to the configured origin", async () => {
     server = new RestAgentServer(makeFetcher(), () => makeAgentBackend([]), {
       port: 0,
