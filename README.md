@@ -21,7 +21,15 @@ The history on `main` remains available for reference during the migration.
   `packages/shared`) so it can eventually be extracted and shipped
   standalone. See
   [apps/agent-backend-template/README.md](apps/agent-backend-template/README.md).
-- `apps/frontend` — placeholder; not built yet.
+- `apps/frontend-template` — the reproducible template for a single
+  project's exportable chat UI: a static Vite + React + Tailwind app that
+  talks directly (no server proxy) to a deployed `apps/agent-backend-template`
+  instance over `POST /v1/execution` SSE, rendering a "thinking" trace of
+  tool calls and deterministic suggestion chips. Hostable on GitHub Pages.
+  Self-contained, same reasoning as `agent-backend-template`. See
+  [apps/frontend-template/README.md](apps/frontend-template/README.md).
+- `apps/frontend` — main-service's own control-plane UI; placeholder, not
+  built yet.
 - `packages/shared` — spec types, parser, and the `ToolSetArtifact`
   build/codec/runtime pipeline used by `main-service` (and duplicated,
   intentionally, into `agent-backend-template`).
@@ -87,5 +95,26 @@ system (`screenContext` stays a loose/untyped JSON shape until that exists),
 the pipeline that generates and ships a customized copy of the template to a
 user's own project, and any frontend code.
 
-Red/green TDD throughout — see each package's `*.test.ts` files alongside
-their implementation.
+### 4. Frontend template + suggestions (in progress)
+
+Deterministic, LLM-free suggestion chips and the first exportable frontend:
+
+- `apps/agent-backend-template` gained a `suggestions` `AgentEvent`
+  (`suggestions.ts`): after a turn's tool call(s), it suggests sibling
+  operations on the same resource (grouped by the OpenAPI path's first
+  segment) — e.g. `GET /todos` → suggest `POST /todos`. Computed directly by
+  `VercelAiSdkAgentBackend` after `finish`, not via `EventAdapter` (no
+  model-SDK equivalent exists for this). `RestAgentServer` also gained
+  configurable CORS (`CORS_ALLOWED_ORIGIN`), since the frontend template
+  below calls it cross-origin with no server-side proxy.
+- `apps/frontend-template`: a static Vite + React + Tailwind chat UI. The
+  `AgentEvent` SSE stream is folded through a pure `applyAgentEvent` reducer
+  into one assistant turn's UI state (streamed text, a collapsible
+  "thinking" trace of tool calls, and suggestion chips) — fully unit-tested
+  without rendering anything. `useChat` wires that reducer up to
+  `fetch`-based SSE consumption; components render it. See
+  [apps/frontend-template/README.md](apps/frontend-template/README.md),
+  including where the future Director/component-catalog work should live.
+
+Red/green TDD throughout — see each package's `*.test.ts`/`*.test.tsx` files
+alongside their implementation.
