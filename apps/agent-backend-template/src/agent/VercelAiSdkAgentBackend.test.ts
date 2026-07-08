@@ -2,16 +2,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ToolSet } from "ai";
 import type { ToolSetArtifact } from "../types.js";
 import type { LLMProvider } from "./LLMProvider.js";
-import type { AgentRequest } from "./types.js";
+import type { AgentEvent, AgentRequest } from "./types.js";
 import type { VercelAiSdkStreamPart } from "./VercelAiSdkEventStreamAdapter.js";
 
 const streamTextMock = vi.fn();
+const generateObjectMock = vi.fn();
 
 vi.mock("ai", async (importOriginal) => {
   const actual = await importOriginal<typeof import("ai")>();
   return {
     ...actual,
     streamText: (...args: unknown[]) => streamTextMock(...args),
+    generateObject: (...args: unknown[]) => generateObjectMock(...args),
   };
 });
 
@@ -62,6 +64,10 @@ async function collect<T>(iterable: AsyncIterable<T>): Promise<T[]> {
 describe("VercelAiSdkAgentBackend", () => {
   beforeEach(() => {
     streamTextMock.mockReset();
+    generateObjectMock.mockReset();
+    // Default: Director runs (whenever a GET tool succeeded) but produces no
+    // decisions -- individual tests override this to assert layout wiring.
+    generateObjectMock.mockResolvedValue({ object: { decisions: [] } });
   });
 
   it("yields a start event first", async () => {
@@ -198,6 +204,119 @@ describe("VercelAiSdkAgentBackend", () => {
     const events = await collect(backend.execute(makeRequest(), new AbortController().signal));
 
     expect(events.some((e) => e.type === "suggestions")).toBe(false);
+  });
+
+  it("runs the Director and yields a layout event when a GET tool succeeded this turn", async () => {
+    streamTextMock.mockReturnValue({
+      fullStream: fakeFullStream([
+        { type: "tool-call", toolCallId: "c1", toolName: "listTodos", input: {} },
+        { type: "tool-result", toolCallId: "c1", toolName: "listTodos", input: {}, output: [{ id: 1, title: "Buy milk" }] },
+        { type: "finish", finishReason: "stop", rawFinishReason: "stop", totalUsage: {} as never },
+      ]),
+    });
+    generateObjectMock.mockResolvedValue({
+      object: { decisions: [{ slotId: "r1c1", sourcePath: "listTodos", component: "DataTable", fieldMapping: {} }] },
+    });
+    const tools: ToolSetArtifact["tools"] = [
+      {
+        name: "listTodos",
+        description: "List todos",
+        inputSchema: { type: "object", properties: {} },
+        endpoint: { method: "GET", path: "/todos", baseUrl: "https://api.example.com", parameters: [] },
+      },
+    ];
+    const backend = new VercelAiSdkAgentBackend(
+      makeArtifact({}, tools),
+      {} as ToolSet,
+      new VercelAiSdkEventStreamAdapter(),
+      [fakeProvider("openai")]
+    );
+
+    const events = await collect(backend.execute(makeRequest({ userQuery: "show my todos" }), new AbortController().signal));
+
+    const layoutEvent = events.find((e): e is Extract<AgentEvent, { type: "layout" }> => e.type === "layout");
+    expect(layoutEvent).toBeDefined();
+    const slot = layoutEvent!.layout.slots.find((s) => s.slotId === "r1c1");
+    expect(slot?.render?.component).toBe("DataTable");
+
+    const layoutIndex = events.findIndex((e) => e.type === "layout");
+    const suggestionsIndex = events.findIndex((e) => e.type === "suggestions");
+    if (suggestionsIndex !== -1) expect(layoutIndex).toBeLessThan(suggestionsIndex);
+  });
+
+  it("does not run the Director or yield a layout event when only mutation tools were called", async () => {
+    streamTextMock.mockReturnValue({
+      fullStream: fakeFullStream([
+        { type: "tool-call", toolCallId: "c1", toolName: "createTodo", input: {} },
+        { type: "tool-result", toolCallId: "c1", toolName: "createTodo", input: {}, output: { id: 1 } },
+        { type: "finish", finishReason: "stop", rawFinishReason: "stop", totalUsage: {} as never },
+      ]),
+    });
+    const tools: ToolSetArtifact["tools"] = [
+      {
+        name: "createTodo",
+        description: "Create a todo",
+        inputSchema: { type: "object", properties: {} },
+        endpoint: { method: "POST", path: "/todos", baseUrl: "https://api.example.com", parameters: [] },
+      },
+    ];
+    const backend = new VercelAiSdkAgentBackend(
+      makeArtifact({}, tools),
+      {} as ToolSet,
+      new VercelAiSdkEventStreamAdapter(),
+      [fakeProvider("openai")]
+    );
+
+    const events = await collect(backend.execute(makeRequest({ userQuery: "add a todo" }), new AbortController().signal));
+
+    expect(events.some((e) => e.type === "layout")).toBe(false);
+    expect(generateObjectMock).not.toHaveBeenCalled();
+  });
+
+  it("parses screenContext into the Director's currentLayout and applies decisions on top of it", async () => {
+    streamTextMock.mockReturnValue({
+      fullStream: fakeFullStream([
+        { type: "tool-call", toolCallId: "c1", toolName: "listTodos", input: {} },
+        { type: "tool-result", toolCallId: "c1", toolName: "listTodos", input: {}, output: [{ id: 1, title: "Buy milk" }] },
+        { type: "finish", finishReason: "stop", rawFinishReason: "stop", totalUsage: {} as never },
+      ]),
+    });
+    // No new decisions this turn -- existing canvas content should be preserved.
+    generateObjectMock.mockResolvedValue({ object: { decisions: [] } });
+    const tools: ToolSetArtifact["tools"] = [
+      {
+        name: "listTodos",
+        description: "List todos",
+        inputSchema: { type: "object", properties: {} },
+        endpoint: { method: "GET", path: "/todos", baseUrl: "https://api.example.com", parameters: [] },
+      },
+    ];
+    const backend = new VercelAiSdkAgentBackend(
+      makeArtifact({}, tools),
+      {} as ToolSet,
+      new VercelAiSdkEventStreamAdapter(),
+      [fakeProvider("openai")]
+    );
+
+    const existingLayout = {
+      layoutId: "grid-2x2",
+      slots: [
+        { slotId: "r1c1", row: 1, col: 1, render: { component: "DataTable", slot: "r1c1", props: { rows: [] } } },
+        { slotId: "r1c2", row: 1, col: 2, render: null },
+        { slotId: "r2c1", row: 2, col: 1, render: null },
+        { slotId: "r2c2", row: 2, col: 2, render: null },
+      ],
+    };
+
+    const events = await collect(
+      backend.execute(
+        makeRequest({ userQuery: "what else is going on?", screenContext: existingLayout }),
+        new AbortController().signal
+      )
+    );
+
+    const layoutEvent = events.find((e): e is Extract<AgentEvent, { type: "layout" }> => e.type === "layout");
+    expect(layoutEvent!.layout.slots.find((s) => s.slotId === "r1c1")?.render?.component).toBe("DataTable");
   });
 
   it("yields an error event instead of throwing when streamText/model resolution fails", async () => {

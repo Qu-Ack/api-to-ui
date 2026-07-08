@@ -1,6 +1,8 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "./useChat.js";
+import { emptyActiveLayout } from "../layout/layouts.js";
+import type { ActiveLayout } from "../layout/types.js";
 import type { AgentEvent } from "../agent/types.js";
 
 function sseResponse(events: AgentEvent[]): Response {
@@ -91,5 +93,64 @@ describe("useChat", () => {
 
     const assistantMessage = result.current.messages.find((m) => m.role === "assistant");
     expect(assistantMessage?.suggestions).toEqual([{ toolName: "createTodo", label: "Create todo" }]);
+  });
+
+  it("starts with an empty activeLayout canvas", () => {
+    const { result } = renderHook(() => useChat("https://agent.example.com"));
+    expect(result.current.activeLayout).toEqual(emptyActiveLayout());
+  });
+
+  it("updates activeLayout when a layout event arrives, without touching the assistant message", async () => {
+    const layout: ActiveLayout = {
+      layoutId: "grid-2x2",
+      slots: [
+        { slotId: "r1c1", row: 1, col: 1, render: { component: "DataTable", slot: "r1c1", props: { rows: [] } } },
+        { slotId: "r1c2", row: 1, col: 2, render: null },
+        { slotId: "r2c1", row: 2, col: 1, render: null },
+        { slotId: "r2c2", row: 2, col: 2, render: null },
+      ],
+    };
+    vi.mocked(fetch).mockResolvedValue(
+      sseResponse([
+        { type: "text-delta", id: "t1", delta: "Here you go" },
+        { type: "layout", layout },
+        { type: "finish", reason: "stop" },
+      ])
+    );
+
+    const { result } = renderHook(() => useChat("https://agent.example.com"));
+    await act(async () => {
+      await result.current.sendMessage("show my todos");
+    });
+
+    expect(result.current.activeLayout).toEqual(layout);
+    const assistantMessage = result.current.messages.find((m) => m.role === "assistant");
+    expect(assistantMessage?.content).toBe("Here you go");
+  });
+
+  it("sends the current activeLayout as screenContext on the next request", async () => {
+    const layout: ActiveLayout = {
+      layoutId: "grid-2x2",
+      slots: [
+        { slotId: "r1c1", row: 1, col: 1, render: { component: "NumberCard", slot: "r1c1", props: { label: "Total", value: 5 } } },
+        { slotId: "r1c2", row: 1, col: 2, render: null },
+        { slotId: "r2c1", row: 2, col: 1, render: null },
+        { slotId: "r2c2", row: 2, col: 2, render: null },
+      ],
+    };
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(sseResponse([{ type: "layout", layout }, { type: "finish", reason: "stop" }]))
+      .mockResolvedValueOnce(sseResponse([{ type: "finish", reason: "stop" }]));
+
+    const { result } = renderHook(() => useChat("https://agent.example.com"));
+    await act(async () => {
+      await result.current.sendMessage("show my total");
+    });
+    await act(async () => {
+      await result.current.sendMessage("what else is going on?");
+    });
+
+    const secondCallBody = JSON.parse(vi.mocked(fetch).mock.calls[1][1]?.body as string);
+    expect(secondCallBody.screenContext).toEqual(layout);
   });
 });

@@ -1,5 +1,8 @@
 import { stepCountIs, streamText, type ToolSet } from "ai";
+import { applyDecisions } from "../renderer/applyDecisions.js";
+import { parseActiveLayout } from "../catalog/layouts.js";
 import type { ToolSetArtifact } from "../types.js";
+import { runDirector, type ToolCallResult } from "./director.js";
 import type { EventAdapter } from "./EventAdapter.js";
 import type { LLMProvider } from "./LLMProvider.js";
 import { buildPrompt } from "./promptBuilder.js";
@@ -52,12 +55,34 @@ export class VercelAiSdkAgentBackend implements AgentBackend {
       });
 
       const calledToolNames: string[] = [];
+      const inputsByCallId = new Map<string, unknown>();
+      const toolResults: ToolCallResult[] = [];
 
       for await (const part of result.fullStream as AsyncIterable<VercelAiSdkStreamPart>) {
         for (const event of this.adapter.adapt(part)) {
-          if (event.type === "tool-call") calledToolNames.push(event.toolName);
+          if (event.type === "tool-call") {
+            calledToolNames.push(event.toolName);
+            inputsByCallId.set(event.toolCallId, event.input);
+          } else if (event.type === "tool-result") {
+            toolResults.push({
+              toolName: event.toolName,
+              input: inputsByCallId.get(event.toolCallId),
+              output: event.output,
+            });
+          }
           yield event;
         }
+      }
+
+      const toolsByName = new Map(this.artifact.tools.map((t) => [t.name, t]));
+      const hadNewGetData = toolResults.some((r) => toolsByName.get(r.toolName)?.endpoint.method === "GET");
+
+      if (hadNewGetData) {
+        const currentLayout = parseActiveLayout(request.screenContext);
+        const decisions = await runDirector(toolResults, currentLayout, request.userQuery, this.artifact.tools, model);
+        const dataByOp = new Map(toolResults.map((r) => [r.toolName, r.output]));
+        const layout = applyDecisions(decisions, dataByOp, currentLayout);
+        yield { type: "layout", layout };
       }
 
       const suggestions = suggestNextActions(this.artifact.tools, calledToolNames);

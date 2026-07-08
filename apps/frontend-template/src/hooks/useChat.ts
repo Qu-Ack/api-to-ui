@@ -3,6 +3,8 @@ import type { DisplayMessage } from "../components/ChatMessage.js";
 import { applyAgentEvent, createEmptyTurn } from "../agent/chatReducer.js";
 import { executeAgentRequest } from "../lib/sseClient.js";
 import type { AgentChatMessage } from "../agent/types.js";
+import { emptyActiveLayout } from "../layout/layouts.js";
+import type { ActiveLayout } from "../layout/types.js";
 
 function newId(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -25,8 +27,13 @@ function toChatHistory(messages: DisplayMessage[]): AgentChatMessage[] {
 export function useChat(agentBackendUrl: string) {
   const [messages, setMessages] = useState<DisplayMessage[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
+  const [activeLayout, setActiveLayout] = useState<ActiveLayout>(emptyActiveLayout());
   const sessionIdRef = useRef(newId());
   const abortRef = useRef<AbortController | null>(null);
+  // Sending needs the *current* canvas synchronously (React state updates
+  // are async), so this ref is kept in lockstep with `activeLayout`.
+  const activeLayoutRef = useRef(activeLayout);
+  activeLayoutRef.current = activeLayout;
 
   const sendMessage = useCallback(
     async (userQuery: string) => {
@@ -54,7 +61,10 @@ export function useChat(agentBackendUrl: string) {
           {
             sessionId: sessionIdRef.current,
             chatHistory: priorHistory,
-            screenContext: undefined,
+            // AgentRequest.screenContext is deliberately loose
+            // (Record<string, unknown> | undefined) since the wire protocol
+            // doesn't know about ActiveLayout -- this is where we round-trip it.
+            screenContext: activeLayoutRef.current as unknown as Record<string, unknown>,
             userQuery,
           },
           controller.signal
@@ -62,6 +72,12 @@ export function useChat(agentBackendUrl: string) {
 
         let turn = createEmptyTurn();
         for await (const event of stream) {
+          if (event.type === "layout") {
+            // Canvas-wide state, not scoped to this AssistantTurn -- handled
+            // directly rather than folded into applyAgentEvent/chatReducer.
+            setActiveLayout(event.layout);
+            continue;
+          }
           turn = applyAgentEvent(turn, event);
           patchAssistant({
             content: turn.text,
@@ -85,5 +101,5 @@ export function useChat(agentBackendUrl: string) {
     abortRef.current?.abort();
   }, []);
 
-  return { messages, isStreaming, sendMessage, stop };
+  return { messages, isStreaming, activeLayout, sendMessage, stop };
 }

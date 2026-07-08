@@ -8,6 +8,8 @@
  * apps/agent-backend-template/src/agent/types.ts by hand.
  */
 
+import type { ActiveLayout } from "../layout/types.js";
+
 export type AgentMessageRole = "user" | "assistant";
 
 export interface AgentChatMessage {
@@ -39,4 +41,5 @@ export type AgentEvent =
   | { type: "tool-error"; toolCallId: string; toolName: string; error: string }
   | { type: "error"; message: string }
   | { type: "finish"; reason: string }
-  | { type: "suggestions"; suggestions: ActionSuggestion[] };
+  | { type: "suggestions"; suggestions: ActionSuggestion[] }
+  | { type: "layout"; layout: ActiveLayout };
