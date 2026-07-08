@@ -30,14 +30,23 @@ export interface AgentRequest {
  * particular model SDK's stream part types — an EventAdapter is
  * responsible for translating an SDK's native stream into these.
  *
- * `suggestions` and `layout` are never produced by an EventAdapter (there's
- * no equivalent concept in a model SDK's own stream) -- both are computed by
- * AgentBackend itself after its `fullStream` loop finishes:
+ * `suggestions`, `layout-pending`, and `layout` are never produced by an
+ * EventAdapter (there's no equivalent concept in a model SDK's own stream)
+ * -- all three are computed by AgentBackend itself after its `fullStream`
+ * loop finishes:
  *   - `suggestions` deterministically, from the tool(s) called this turn
  *     (see suggestions.ts).
+ *   - `layout-pending` is yielded the moment we know we're about to run the
+ *     Director (i.e. this turn produced new GET-tool data), right after the
+ *     `fullStream` loop (and its `finish` event) has already completed --
+ *     since the Director is a second, separate LLM call that can take a few
+ *     seconds, this lets a frontend show an "updating dashboard…" indicator
+ *     on the canvas instead of leaving it silently stale between the chat
+ *     turn finishing and the canvas actually updating.
  *   - `layout` by running the separate Director LLM call (see director.ts)
  *     when this turn produced new GET-tool data, then applying its decisions
- *     to the current canvas (see renderer/applyDecisions.ts).
+ *     to the current canvas (see renderer/applyDecisions.ts). Always
+ *     preceded by a matching `layout-pending` in the same execution.
  */
 export type AgentEvent =
   | { type: "start"; sessionId: string }
@@ -50,6 +59,7 @@ export type AgentEvent =
   | { type: "error"; message: string }
   | { type: "finish"; reason: string }
   | { type: "suggestions"; suggestions: { toolName: string; label: string }[] }
+  | { type: "layout-pending" }
   | { type: "layout"; layout: ActiveLayout };
 
 /**

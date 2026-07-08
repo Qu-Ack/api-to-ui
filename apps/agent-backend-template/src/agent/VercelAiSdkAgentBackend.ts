@@ -78,6 +78,7 @@ export class VercelAiSdkAgentBackend implements AgentBackend {
       const hadNewGetData = toolResults.some((r) => toolsByName.get(r.toolName)?.endpoint.method === "GET");
 
       if (hadNewGetData) {
+        yield { type: "layout-pending" };
         const currentLayout = parseActiveLayout(request.screenContext);
         const decisions = await runDirector(toolResults, currentLayout, request.userQuery, this.artifact.tools, model);
         const dataByOp = new Map(toolResults.map((r) => [r.toolName, r.output]));

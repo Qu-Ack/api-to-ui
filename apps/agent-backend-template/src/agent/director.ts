@@ -63,6 +63,26 @@ function fieldNamesAt(dataByOp: Map<string, unknown>, sourcePath: string): strin
   return [];
 }
 
+/** Whether the data node at `sourcePath` is an array (vs. a single object/number). */
+function isArrayAt(dataByOp: Map<string, unknown>, sourcePath: string): boolean {
+  if (sourcePath === "empty") return false;
+  const rootOp = getOperationFromPath(sourcePath);
+  const data = dataByOp.get(rootOp);
+  if (data === undefined) return false;
+  return Array.isArray(getNodeAtPath(data, sourcePath, rootOp));
+}
+
+/**
+ * Components whose deterministic prop assembler (propAssembler.ts) throws
+ * AssemblyError when given an array -- they only render a single object or
+ * bare number. Picking one of these for a list-shaped sourcePath (e.g.
+ * StatsList on a raw `listTodos` array) always fails at assembly time with
+ * no way to recover, so we reject it here as a layer-2 error instead and let
+ * the corrective retry steer the Director toward a list-appropriate
+ * component (DataTable, KanbanBoard, BarChart/PieChart via groupByField).
+ */
+const REQUIRES_SINGLE_RECORD: ReadonlySet<ComponentName> = new Set(["DetailCard", "StatsList", "MetricGrid"]);
+
 // ── Prompt builder ────────────────────────────────────────────────────────────
 
 function schemaToFieldList(schema: Record<string, unknown> | undefined): string {
@@ -196,7 +216,8 @@ Rules:
 - A single "show X" or "display X" request fills exactly one slot.
 - Use sub-paths (e.g. "getAnalytics.revenueByCategory") when the user wants a specific nested view.
 - Set fieldMapping keys to exact field names from the data description above.
-- Set sourcePath to "empty" to clear a slot.`;
+- Set sourcePath to "empty" to clear a slot.
+- StatsList, MetricGrid, and DetailCard only render a single object or a bare number ("object" or a number in the data description above) — never assign them to a source path described as "array[...]". For list/array data, use DataTable, KanbanBoard, or BarChart/PieChart with groupByField.`;
 }
 
 // ── Layer-2 field validation ──────────────────────────────────────────────────
@@ -209,12 +230,20 @@ interface FieldError {
   availableFields: string[];
 }
 
-function validateFieldMapping(decision: SlotRenderDecision, available: string[]): string[] {
+function validateFieldMapping(decision: SlotRenderDecision, available: string[], isArray: boolean): string[] {
   if (decision.sourcePath === "empty") return [];
   const errors: string[] = [];
   const fieldSet = new Set(available);
   const fm = decision.fieldMapping;
   const c = decision.component;
+
+  if (isArray && REQUIRES_SINGLE_RECORD.has(c)) {
+    errors.push(
+      `${c} renders a single object or number, but "${decision.sourcePath}" is a list. ` +
+        `Use DataTable or KanbanBoard for list data, or BarChart/PieChart with groupByField to count/aggregate it.`
+    );
+    return errors;
+  }
 
   const check = (role: string, value: string | undefined, required: boolean) => {
     if (!value) {
@@ -461,7 +490,7 @@ export async function runDirector(
 
   for (const decision of decisions) {
     const available = fieldNamesAt(dataByOp, decision.sourcePath);
-    const errors = validateFieldMapping(decision, available);
+    const errors = validateFieldMapping(decision, available, isArrayAt(dataByOp, decision.sourcePath));
 
     if (errors.length === 0) {
       passing.push(decision);
@@ -507,7 +536,7 @@ export async function runDirector(
   for (const decision of retryDecisions) {
     if (!failingSlotIds.has(decision.slotId)) continue;
     const available = fieldNamesAt(dataByOp, decision.sourcePath);
-    const errors = validateFieldMapping(decision, available);
+    const errors = validateFieldMapping(decision, available, isArrayAt(dataByOp, decision.sourcePath));
     if (errors.length === 0) retryPassing.push(decision);
   }
 

@@ -126,6 +126,48 @@ describe("runDirector", () => {
     expect(decisions).toEqual([]);
   });
 
+  it("rejects StatsList/MetricGrid/DetailCard assigned to array data and retries with a corrective message", async () => {
+    generateObjectMock
+      .mockResolvedValueOnce({
+        object: {
+          decisions: [{ slotId: "r1c1", sourcePath: "getTodos", component: "StatsList", fieldMapping: {} }],
+        },
+      })
+      .mockResolvedValueOnce({
+        object: {
+          decisions: [
+            { slotId: "r1c1", sourcePath: "getTodos", component: "DataTable", fieldMapping: { visibleFields: ["title"] } },
+          ],
+        },
+      });
+
+    const decisions = await runDirector(results, layout, "show my todo stats", tools, fakeModel);
+
+    expect(generateObjectMock).toHaveBeenCalledTimes(2);
+    const retryPrompt = generateObjectMock.mock.calls[1][0].prompt as string;
+    expect(retryPrompt).toContain("renders a single object or number");
+    expect(decisions).toEqual([
+      { slotId: "r1c1", sourcePath: "getTodos", component: "DataTable", fieldMapping: { visibleFields: ["title"] } },
+    ]);
+  });
+
+  it("drops the slot if the retry still assigns an array-incompatible component", async () => {
+    generateObjectMock
+      .mockResolvedValueOnce({
+        object: {
+          decisions: [{ slotId: "r1c1", sourcePath: "getTodos", component: "MetricGrid", fieldMapping: {} }],
+        },
+      })
+      .mockResolvedValueOnce({
+        object: {
+          decisions: [{ slotId: "r1c1", sourcePath: "getTodos", component: "DetailCard", fieldMapping: {} }],
+        },
+      });
+
+    const decisions = await runDirector(results, layout, "show my todo stats", tools, fakeModel);
+    expect(decisions).toEqual([]);
+  });
+
   it("returns an empty array when the model call fails", async () => {
     generateObjectMock.mockRejectedValueOnce(new Error("boom"));
     const decisions = await runDirector(results, layout, "show my todos", tools, fakeModel);

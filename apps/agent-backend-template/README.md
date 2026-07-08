@@ -73,9 +73,32 @@ code.
     deterministic (no LLM) functions that turn a `SlotRenderDecision` +
     this turn's resolved data into concrete component props, and merge the
     result into the `ActiveLayout`.
-  - After the Director runs, `VercelAiSdkAgentBackend` yields a
+  - As soon as `VercelAiSdkAgentBackend` decides the Director will run (a
+    `GET` tool succeeded this turn) it yields a `{ type: "layout-pending" }`
+    `AgentEvent` *before* invoking it. The Director is a second LLM call and
+    can take a few seconds — since the chat turn's own `finish` has typically
+    already been yielded by this point, `layout-pending` exists purely so a
+    frontend can show a "canvas is updating" indicator during that gap
+    instead of leaving the canvas silently stale. After the Director runs,
+    `VercelAiSdkAgentBackend` yields the matching
     `{ type: "layout"; layout: ActiveLayout }` `AgentEvent` (before
     `suggestions`) carrying the full updated canvas state.
+  - The Director's layer-2 semantic validation (`validateFieldMapping`)
+    rejects `StatsList`/`MetricGrid`/`DetailCard` decisions whose
+    `sourcePath` resolves to an array — these components'
+    `propAssembler.ts` assemblers throw `AssemblyError` on arrays by design
+    (they render a single object/number, not a list), so picking one for
+    list data would always fail at assembly time with no way to recover.
+    Rejecting it here instead routes it through the existing corrective
+    retry, steering the Director toward `DataTable`/`KanbanBoard`/
+    `BarChart`+`groupByField` for list-shaped data.
+  - `promptBuilder.ts`'s system prompt always appends a fixed tool-usage
+    guidance block (even when a project supplies a custom `systemPrompt`)
+    instructing the model not to guess values for optional
+    filter/query parameters on ambiguous requests (e.g. calling `listTodos`
+    with `completed: false` when the user just said "show my todos") —
+    without it, models tend to narrow the result set unprompted, which then
+    renders (correctly) as partial data downstream.
 - **`AgentStateFetcher`** (`src/stateFetcher/`) — fetches this deployment's
   own stored configuration (tools + model config). One implementation today,
   `SupabaseObjectStoreFetcher`, which holds **no Supabase credential at all**.

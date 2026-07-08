@@ -239,9 +239,46 @@ describe("VercelAiSdkAgentBackend", () => {
     const slot = layoutEvent!.layout.slots.find((s) => s.slotId === "r1c1");
     expect(slot?.render?.component).toBe("DataTable");
 
+    const finishIndex = events.findIndex((e) => e.type === "finish");
+    const layoutPendingIndex = events.findIndex((e) => e.type === "layout-pending");
     const layoutIndex = events.findIndex((e) => e.type === "layout");
     const suggestionsIndex = events.findIndex((e) => e.type === "suggestions");
+
+    expect(layoutPendingIndex).toBeGreaterThan(-1);
+    // layout-pending fires as soon as we know the Director will run -- after
+    // the chat turn's own finish, but strictly before the (possibly slow)
+    // layout event it's meant to give the frontend advance warning about.
+    expect(layoutPendingIndex).toBeGreaterThan(finishIndex);
+    expect(layoutPendingIndex).toBeLessThan(layoutIndex);
     if (suggestionsIndex !== -1) expect(layoutIndex).toBeLessThan(suggestionsIndex);
+  });
+
+  it("does not yield layout-pending when only mutation tools were called", async () => {
+    streamTextMock.mockReturnValue({
+      fullStream: fakeFullStream([
+        { type: "tool-call", toolCallId: "c1", toolName: "createTodo", input: {} },
+        { type: "tool-result", toolCallId: "c1", toolName: "createTodo", input: {}, output: { id: 1 } },
+        { type: "finish", finishReason: "stop", rawFinishReason: "stop", totalUsage: {} as never },
+      ]),
+    });
+    const tools: ToolSetArtifact["tools"] = [
+      {
+        name: "createTodo",
+        description: "Create a todo",
+        inputSchema: { type: "object", properties: {} },
+        endpoint: { method: "POST", path: "/todos", baseUrl: "https://api.example.com", parameters: [] },
+      },
+    ];
+    const backend = new VercelAiSdkAgentBackend(
+      makeArtifact({}, tools),
+      {} as ToolSet,
+      new VercelAiSdkEventStreamAdapter(),
+      [fakeProvider("openai")]
+    );
+
+    const events = await collect(backend.execute(makeRequest({ userQuery: "add a todo" }), new AbortController().signal));
+
+    expect(events.some((e) => e.type === "layout-pending")).toBe(false);
   });
 
   it("does not run the Director or yield a layout event when only mutation tools were called", async () => {

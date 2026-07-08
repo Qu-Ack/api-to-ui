@@ -44,6 +44,13 @@ describe("buildPrompt", () => {
     expect(system).toMatch(/tool/i);
   });
 
+  it("always appends tool-usage guidance about not guessing optional filter parameters, even with a custom systemPrompt", () => {
+    const { system } = buildPrompt(makeArtifact(), makeRequest());
+
+    expect(system).toMatch(/optional/i);
+    expect(system).toMatch(/filter/i);
+  });
+
   it("embeds the screenContext as a serialized block when present", () => {
     const { system } = buildPrompt(
       makeArtifact(),
