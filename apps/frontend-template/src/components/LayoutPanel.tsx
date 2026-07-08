@@ -129,16 +129,31 @@ function Grid2x2Layout({ layout }: { layout: ActiveLayout }) {
   );
 }
 
-export interface LayoutPanelProps {
-  activeLayout: ActiveLayout;
+function UpdatingBanner() {
+  return (
+    <div
+      className="absolute inset-x-0 top-0 z-10 flex items-center justify-center gap-2 bg-slate-900/90 px-3 py-1.5 text-xs font-medium text-white"
+      data-testid="layout-pending-banner"
+    >
+      <span className="h-2 w-2 animate-spin rounded-full border-2 border-white/40 border-t-white" />
+      Updating dashboard…
+    </div>
+  );
 }
 
-export function LayoutPanel({ activeLayout }: LayoutPanelProps) {
+export interface LayoutPanelProps {
+  activeLayout: ActiveLayout;
+  /** True while the Director's canvas-update decision is in flight (see the `layout-pending` AgentEvent). */
+  isLayoutPending?: boolean;
+}
+
+export function LayoutPanel({ activeLayout, isLayoutPending = false }: LayoutPanelProps) {
   const isEmpty = activeLayout.slots.every((s) => s.render === null && !s.renderError);
 
   if (isEmpty) {
     return (
-      <div className="flex h-full flex-col items-center justify-center text-slate-400">
+      <div className="relative flex h-full flex-col items-center justify-center text-slate-400">
+        {isLayoutPending && <UpdatingBanner />}
         <div className="mb-3 text-4xl opacity-30">⬜</div>
         <p className="max-w-52 text-center text-sm leading-relaxed">UI will appear here when you query your API.</p>
       </div>
@@ -146,7 +161,8 @@ export function LayoutPanel({ activeLayout }: LayoutPanelProps) {
   }
 
   return (
-    <div className="h-full overflow-hidden">
+    <div className="relative h-full overflow-hidden">
+      {isLayoutPending && <UpdatingBanner />}
       <Grid2x2Layout layout={activeLayout} />
     </div>
   );

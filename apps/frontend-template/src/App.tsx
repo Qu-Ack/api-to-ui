@@ -22,7 +22,7 @@ export default function App() {
   // Read at render time (not module load time) so tests can stub this via
   // vi.stubEnv() before rendering.
   const AGENT_BACKEND_URL = import.meta.env.VITE_AGENT_BACKEND_URL ?? "";
-  const { messages, isStreaming, activeLayout, sendMessage } = useChat(AGENT_BACKEND_URL);
+  const { messages, isStreaming, activeLayout, isLayoutPending, sendMessage } = useChat(AGENT_BACKEND_URL);
   const scrollAnchorRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -53,7 +53,7 @@ export default function App() {
         </div>
 
         <div className="hidden flex-1 md:block">
-          <LayoutPanel activeLayout={activeLayout} />
+          <LayoutPanel activeLayout={activeLayout} isLayoutPending={isLayoutPending} />
         </div>
       </div>
     </div>

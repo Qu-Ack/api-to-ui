@@ -128,6 +128,64 @@ describe("useChat", () => {
     expect(assistantMessage?.content).toBe("Here you go");
   });
 
+  it("sets isLayoutPending as soon as layout-pending arrives and clears it when layout arrives", async () => {
+    const layout: ActiveLayout = {
+      layoutId: "grid-2x2",
+      slots: [
+        { slotId: "r1c1", row: 1, col: 1, render: { component: "DataTable", slot: "r1c1", props: { rows: [] } } },
+        { slotId: "r1c2", row: 1, col: 2, render: null },
+        { slotId: "r2c1", row: 2, col: 1, render: null },
+        { slotId: "r2c2", row: 2, col: 2, render: null },
+      ],
+    };
+
+    let releaseStream: (() => void) | undefined;
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "finish", reason: "stop" })}\n\n`));
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "layout-pending" })}\n\n`));
+        releaseStream = () => {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "layout", layout })}\n\n`));
+          controller.close();
+        };
+      },
+    });
+    vi.mocked(fetch).mockResolvedValue(new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } }));
+
+    const { result } = renderHook(() => useChat("https://agent.example.com"));
+
+    let sendPromise!: Promise<void>;
+    act(() => {
+      sendPromise = result.current.sendMessage("show my todos");
+    });
+
+    await waitFor(() => expect(result.current.isLayoutPending).toBe(true));
+    // The chat turn is already "done" while the Director is still pending.
+    expect(result.current.messages.find((m) => m.role === "assistant")?.status).toBe("done");
+
+    await act(async () => {
+      releaseStream?.();
+      await sendPromise;
+    });
+
+    expect(result.current.isLayoutPending).toBe(false);
+    expect(result.current.activeLayout).toEqual(layout);
+  });
+
+  it("clears isLayoutPending if the stream ends without a layout event", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      sseResponse([{ type: "layout-pending" }, { type: "finish", reason: "stop" }])
+    );
+
+    const { result } = renderHook(() => useChat("https://agent.example.com"));
+    await act(async () => {
+      await result.current.sendMessage("show my todos");
+    });
+
+    expect(result.current.isLayoutPending).toBe(false);
+  });
+
   it("sends the current activeLayout as screenContext on the next request", async () => {
     const layout: ActiveLayout = {
       layoutId: "grid-2x2",

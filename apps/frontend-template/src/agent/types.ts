@@ -42,4 +42,5 @@ export type AgentEvent =
   | { type: "error"; message: string }
   | { type: "finish"; reason: string }
   | { type: "suggestions"; suggestions: ActionSuggestion[] }
+  | { type: "layout-pending" }
   | { type: "layout"; layout: ActiveLayout };

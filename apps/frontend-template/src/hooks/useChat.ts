@@ -28,6 +28,11 @@ export function useChat(agentBackendUrl: string) {
   const [messages, setMessages] = useState<DisplayMessage[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
   const [activeLayout, setActiveLayout] = useState<ActiveLayout>(emptyActiveLayout());
+  // True from the moment the backend signals it's about to run the Director
+  // (`layout-pending`) until the resulting `layout` event lands. The chat
+  // turn itself can already be "done" while this is still true, since the
+  // Director is a separate LLM call that runs after the main turn finishes.
+  const [isLayoutPending, setIsLayoutPending] = useState(false);
   const sessionIdRef = useRef(newId());
   const abortRef = useRef<AbortController | null>(null);
   // Sending needs the *current* canvas synchronously (React state updates
@@ -72,10 +77,15 @@ export function useChat(agentBackendUrl: string) {
 
         let turn = createEmptyTurn();
         for await (const event of stream) {
+          if (event.type === "layout-pending") {
+            setIsLayoutPending(true);
+            continue;
+          }
           if (event.type === "layout") {
             // Canvas-wide state, not scoped to this AssistantTurn -- handled
             // directly rather than folded into applyAgentEvent/chatReducer.
             setActiveLayout(event.layout);
+            setIsLayoutPending(false);
             continue;
           }
           turn = applyAgentEvent(turn, event);
@@ -92,6 +102,7 @@ export function useChat(agentBackendUrl: string) {
         patchAssistant({ status: "error", errorMessage: err instanceof Error ? err.message : String(err) });
       } finally {
         setIsStreaming(false);
+        setIsLayoutPending(false);
       }
     },
     [agentBackendUrl, messages]
@@ -101,5 +112,5 @@ export function useChat(agentBackendUrl: string) {
     abortRef.current?.abort();
   }, []);
 
-  return { messages, isStreaming, activeLayout, sendMessage, stop };
+  return { messages, isStreaming, activeLayout, isLayoutPending, sendMessage, stop };
 }

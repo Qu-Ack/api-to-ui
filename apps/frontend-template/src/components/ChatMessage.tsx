@@ -26,14 +26,27 @@ export function ChatMessage({ message, onSelectSuggestion }: ChatMessageProps) {
     <div className={cn("flex", isUser ? "justify-end" : "justify-start")}>
       <div className={cn("max-w-[85%]", isUser && "flex flex-col items-end")}>
         {!isUser && <ThinkingTrace steps={message.thinking ?? []} />}
-        <div
-          className={cn(
-            "whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm leading-relaxed",
-            isUser ? "bg-slate-900 text-white" : "bg-white text-slate-800 shadow-sm ring-1 ring-slate-200"
-          )}
-        >
-          {message.content || (message.status === "streaming" ? "…" : "")}
-        </div>
+        {message.content ? (
+          <div
+            className={cn(
+              "whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm leading-relaxed",
+              isUser ? "bg-slate-900 text-white" : "bg-white text-slate-800 shadow-sm ring-1 ring-slate-200"
+            )}
+          >
+            {message.content}
+          </div>
+        ) : (
+          !isUser &&
+          message.status === "streaming" && (
+            <div className="rounded-2xl bg-white px-4 py-2.5 shadow-sm ring-1 ring-slate-200" data-testid="typing-indicator">
+              <span className="flex items-center gap-1">
+                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-slate-400 [animation-delay:-0.3s]" />
+                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-slate-400 [animation-delay:-0.15s]" />
+                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-slate-400" />
+              </span>
+            </div>
+          )
+        )}
         {message.status === "error" && (
           <p className="mt-1 text-xs text-red-500">{message.errorMessage ?? "Something went wrong."}</p>
         )}

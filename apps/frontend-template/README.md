@@ -69,14 +69,23 @@ backend cross-origin.
   know what's currently on screen), and is replaced wholesale whenever a
   `"layout"` `AgentEvent` arrives — handled directly rather than through
   `chatReducer`/`applyAgentEvent`, since it's canvas-wide state, not scoped
-  to one assistant turn.
+  to one assistant turn. Also tracks `isLayoutPending`, set on `"layout-pending"`
+  and cleared on the following `"layout"` (or when the request otherwise
+  ends) — the chat turn itself can already read as "done" while this is
+  still `true`, since the Director is a second LLM call that runs after the
+  main turn finishes.
 - **`App.tsx`** — renders a two-pane layout: the chat (messages + input) on
-  the left, `LayoutPanel` (fed `activeLayout` from `useChat`) on the right.
+  the left, `LayoutPanel` (fed `activeLayout` and `isLayoutPending` from
+  `useChat`) on the right.
 - **UI**:
   - `ChatMessage` renders one message bubble; assistant messages show a
     `ThinkingTrace` (collapsed by default — expand to see each tool call's
     input/output) above the streamed text, and `SuggestionChips` below it
-    once the turn finishes.
+    once the turn finishes. While streaming with no text yet, it shows an
+    animated three-dot typing indicator instead of static placeholder text.
+  - `LayoutPanel` shows an "Updating dashboard…" banner over the canvas
+    whenever `isLayoutPending` is true, so a several-second Director call
+    doesn't look like the canvas silently ignored the request.
   - `SuggestionChips` renders the deterministic "you might also want to..."
     chips from the agent backend's `suggestions` event (see
     `apps/agent-backend-template/src/agent/suggestions.ts`); clicking one

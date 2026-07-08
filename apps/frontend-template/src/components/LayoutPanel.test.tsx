@@ -60,4 +60,31 @@ describe("LayoutPanel", () => {
     render(<LayoutPanel activeLayout={layout} />);
     expect(screen.getByText("DetailCard cannot render an array")).toBeInTheDocument();
   });
+
+  it("does not show the updating banner by default", () => {
+    render(<LayoutPanel activeLayout={emptyActiveLayout()} />);
+    expect(screen.queryByTestId("layout-pending-banner")).not.toBeInTheDocument();
+  });
+
+  it("shows an updating banner over the empty placeholder when isLayoutPending is true", () => {
+    render(<LayoutPanel activeLayout={emptyActiveLayout()} isLayoutPending />);
+    expect(screen.getByTestId("layout-pending-banner")).toBeInTheDocument();
+    expect(screen.getByText(/updating dashboard/i)).toBeInTheDocument();
+  });
+
+  it("shows an updating banner over a filled canvas when isLayoutPending is true", () => {
+    const layout: ActiveLayout = {
+      layoutId: "grid-2x2",
+      slots: [
+        { slotId: "r1c1", row: 1, col: 1, render: { component: "NumberCard", slot: "r1c1", props: { label: "Total", value: 5 } } },
+        { slotId: "r1c2", row: 1, col: 2, render: null },
+        { slotId: "r2c1", row: 2, col: 1, render: null },
+        { slotId: "r2c2", row: 2, col: 2, render: null },
+      ],
+    };
+
+    render(<LayoutPanel activeLayout={layout} isLayoutPending />);
+    expect(screen.getByTestId("layout-pending-banner")).toBeInTheDocument();
+    expect(screen.getByText("Total")).toBeInTheDocument();
+  });
 });
